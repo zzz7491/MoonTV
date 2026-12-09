@@ -2,10 +2,12 @@
 
 'use client';
 
-import { Clover, Film, Home, Radio, Search, Star, Tv } from 'lucide-react';
+import { Clapperboard, Clover, Film, Home, Radio, Search, Star, Tv } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
+
+import { useFeatureFlags } from '@/hooks/useFeatureFlags';
 
 interface MobileBottomNavProps {
   /**
@@ -16,6 +18,7 @@ interface MobileBottomNavProps {
 
 const MobileBottomNav = ({ activePath }: MobileBottomNavProps) => {
   const pathname = usePathname();
+  const features = useFeatureFlags();
 
   // 当前激活路径：优先使用传入的 activePath，否则回退到浏览器地址
   const currentActive = activePath ?? pathname;
@@ -24,6 +27,7 @@ const MobileBottomNav = ({ activePath }: MobileBottomNavProps) => {
     { icon: Home, label: '首页', href: '/' },
     { icon: Search, label: '搜索', href: '/search' },
     { icon: Radio, label: '直播', href: '/live' },
+    { icon: Clapperboard, label: '短剧', href: '/shortdrama' },
     {
       icon: Film,
       label: '电影',
@@ -80,7 +84,11 @@ const MobileBottomNav = ({ activePath }: MobileBottomNavProps) => {
       }}
     >
       <ul className='flex items-center overflow-x-auto scrollbar-hide'>
-        {navItems.map((item) => {
+        {navItems
+          .filter(
+            (item) => item.href !== '/shortdrama' || features.shortDrama
+          )
+          .map((item) => {
           const active = isActive(item.href);
           return (
             <li

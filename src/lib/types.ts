@@ -111,6 +111,39 @@ export interface DoubanResult {
   list: DoubanItem[];
 }
 
+// 豆瓣短评条目
+export interface DoubanComment {
+  username: string;
+  user_id: string;
+  avatar: string;
+  /** 0-5 星，0 表示未评分 */
+  rating: number;
+  time: string;
+  location: string;
+  content: string;
+  useful_count: number;
+}
+
+// 短剧条目（短剧专区聚合结果，字段与 SearchResult 对齐以便复用播放页）
+export interface ShortDramaItem {
+  id: string;
+  title: string;
+  poster: string;
+  remarks?: string;
+  year: string;
+  source: string;
+  source_name: string;
+  /** 所属短剧分类名（如「短剧」「反转爽剧」） */
+  category: string;
+}
+
+// 短剧分类（跨源聚合后的统一分类）
+export interface ShortDramaCategory {
+  name: string;
+  /** 有该分类的源数量 */
+  source_count: number;
+}
+
 // 跳过片头片尾配置数据结构
 export interface SkipConfig {
   enable: boolean; // 是否启用跳过片头片尾

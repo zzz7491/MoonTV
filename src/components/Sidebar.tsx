@@ -2,9 +2,11 @@
 
 'use client';
 
-import { Clover, Film, Home, Menu, Radio, Search, Star, Tv } from 'lucide-react';
+import { Clapperboard, Clover, Film, Home, Menu, Radio, Search, Star, Tv } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+
+import { useFeatureFlags } from '@/hooks/useFeatureFlags';
 import {
   createContext,
   useCallback,
@@ -57,6 +59,7 @@ const Sidebar = ({ onToggle, activePath = '/' }: SidebarProps) => {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
+  const features = useFeatureFlags();
   // 若同一次 SPA 会话中已经读取过折叠状态，则直接复用，避免闪烁
   const [isCollapsed, setIsCollapsed] = useState<boolean>(() => {
     if (
@@ -249,6 +252,25 @@ const Sidebar = ({ onToggle, activePath = '/' }: SidebarProps) => {
                   </span>
                 )}
               </Link>
+              {features.shortDrama && (
+                <Link
+                  href='/shortdrama'
+                  onClick={() => setActive('/shortdrama')}
+                  data-active={active === '/shortdrama'}
+                  className={`group flex items-center rounded-lg px-2 py-2 pl-4 text-gray-700 hover:bg-gray-100/30 hover:text-green-600 data-[active=true]:bg-green-500/20 data-[active=true]:text-green-700 font-medium transition-colors duration-200 min-h-[40px] dark:text-gray-300 dark:hover:text-green-400 dark:data-[active=true]:bg-green-500/10 dark:data-[active=true]:text-green-400 ${
+                    isCollapsed ? 'w-full max-w-none mx-0' : 'mx-0'
+                  } gap-3 justify-start`}
+                >
+                  <div className='w-4 h-4 flex items-center justify-center'>
+                    <Clapperboard className='h-4 w-4 text-gray-500 group-hover:text-green-600 data-[active=true]:text-green-700 dark:text-gray-400 dark:group-hover:text-green-400 dark:data-[active=true]:text-green-400' />
+                  </div>
+                  {!isCollapsed && (
+                    <span className='whitespace-nowrap transition-opacity duration-200 opacity-100'>
+                      短剧
+                    </span>
+                  )}
+                </Link>
+              )}
             </nav>
 
             {/* 菜单项 */}

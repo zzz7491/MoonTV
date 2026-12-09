@@ -2,7 +2,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 
-import { getConfig } from '@/lib/config';
+import { getConfig, getFeatureFlags } from '@/lib/config';
 
 export const runtime = 'edge';
 
@@ -10,9 +10,16 @@ export async function GET(request: NextRequest) {
   console.log('server-config called: ', request.url);
 
   const config = await getConfig();
+  const features = await getFeatureFlags();
   const result = {
     SiteName: config.SiteConfig.SiteName,
     StorageType: process.env.NEXT_PUBLIC_STORAGE_TYPE || 'localstorage',
+    // 功能开关下发：前端据此决定是否渲染短剧入口/短评区/外部播放器菜单
+    Features: {
+      shortDrama: features.shortDrama,
+      doubanComments: features.doubanComments,
+      externalPlayer: features.externalPlayer,
+    },
   };
   return NextResponse.json(result);
 }

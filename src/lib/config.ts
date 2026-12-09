@@ -10,6 +10,8 @@ export interface ApiSite {
   api: string;
   name: string;
   detail?: string;
+  /** 可选源类型标记，如 'shortdrama' */
+  type?: string;
 }
 
 export interface LiveSource {
@@ -112,6 +114,7 @@ async function initConfig() {
             name: site.name,
             api: site.api,
             detail: site.detail,
+            type: site.type,
             from: 'config',
             disabled: false,
           });
@@ -220,6 +223,7 @@ async function initConfig() {
             name: site.name,
             api: site.api,
             detail: site.detail,
+            type: site.type,
             from: 'config',
             disabled: false,
           })),
@@ -268,6 +272,7 @@ async function initConfig() {
         name: site.name,
         api: site.api,
         detail: site.detail,
+        type: site.type,
         from: 'config',
         disabled: false,
       })),
@@ -325,10 +330,11 @@ export async function getConfig(): Promise<AdminConfig> {
     apiSiteEntries.forEach(([key, site]) => {
       const existingSource = sourceConfigMap.get(key);
       if (existingSource) {
-        // 如果已存在，只覆盖 name、api、detail 和 from
+        // 如果已存在，只覆盖 name、api、detail、type 和 from
         existingSource.name = site.name;
         existingSource.api = site.api;
         existingSource.detail = site.detail;
+        existingSource.type = site.type;
         existingSource.from = 'config';
       } else {
         // 如果不存在，创建新条目
@@ -337,6 +343,7 @@ export async function getConfig(): Promise<AdminConfig> {
           name: site.name,
           api: site.api,
           detail: site.detail,
+          type: site.type,
           from: 'config',
           disabled: false,
         });
@@ -457,6 +464,7 @@ export async function resetConfig() {
       name: site.name,
       api: site.api,
       detail: site.detail,
+      type: site.type,
       from: 'config',
       disabled: false,
     })),
@@ -497,5 +505,27 @@ export async function getAvailableApiSites(): Promise<ApiSite[]> {
     name: s.name,
     api: s.api,
     detail: s.detail,
+    type: s.type,
   }));
+}
+
+/** 功能开关解析结果（供服务端路由与 server-config 下发共用） */
+export interface FeatureFlags {
+  shortDrama: boolean;
+  doubanComments: boolean;
+  externalPlayer: boolean;
+}
+
+/**
+ * 读取功能开关。AdminConfig.FeatureConfig 为可选段：
+ * 未配置（undefined）时三项功能默认开启，显式置 false 才关闭。
+ */
+export async function getFeatureFlags(): Promise<FeatureFlags> {
+  const config = await getConfig();
+  const feature = config.FeatureConfig;
+  return {
+    shortDrama: feature?.EnableShortDrama !== false,
+    doubanComments: feature?.EnableDoubanComments !== false,
+    externalPlayer: feature?.EnableExternalPlayer !== false,
+  };
 }

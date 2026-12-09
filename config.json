@@ -4,45 +4,55 @@
     "dyttzy": {
       "api": "http://caiji.dyttzyapi.com/api.php/provide/vod",
       "name": "电影天堂资源",
-      "detail": "http://caiji.dyttzyapi.com"
+      "detail": "http://caiji.dyttzyapi.com",
+      "type": "shortdrama"
     },
     "ffzy": {
       "api": "http://ffzy5.tv/api.php/provide/vod",
       "name": "非凡影视",
-      "detail": "http://ffzy5.tv"
+      "detail": "http://ffzy5.tv",
+      "type": "shortdrama"
     },
     "mdzy": {
       "api": "https://www.mdzyapi.com/api.php/provide/vod",
-      "name": "魔都资源"
+      "name": "魔都资源",
+      "type": "shortdrama"
     },
     "jisu": {
       "api": "https://jszyapi.com/api.php/provide/vod",
       "name": "极速资源",
-      "detail": "https://jszyapi.com"
+      "detail": "https://jszyapi.com",
+      "type": "shortdrama"
     },
     "ikun": {
       "api": "https://ikunzyapi.com/api.php/provide/vod",
-      "name": "iKun资源"
+      "name": "iKun资源",
+      "type": "shortdrama"
     },
     "ruyi": {
       "api": "http://cj.rycjapi.com/api.php/provide/vod",
-      "name": "如意资源"
+      "name": "如意资源",
+      "type": "shortdrama"
     },
     "hongniu": {
       "api": "https://www.hongniuzy2.com/api.php/provide/vod",
-      "name": "红牛资源"
+      "name": "红牛资源",
+      "type": "shortdrama"
     },
     "jinying": {
       "api": "https://jyzyapi.com/api.php/provide/vod",
-      "name": "金鹰资源"
+      "name": "金鹰资源",
+      "type": "shortdrama"
     },
     "guangsu": {
       "api": "https://api.guangsuapi.com/api.php/provide/vod",
-      "name": "光速资源"
+      "name": "光速资源",
+      "type": "shortdrama"
     },
     "haohua": {
       "api": "https://hhzyapi.com/api.php/provide/vod",
-      "name": "豪华资源"
+      "name": "豪华资源",
+      "type": "shortdrama"
     }
   },
   "live_sources": [
