@@ -87,16 +87,17 @@ function LiveClient() {
   const handleSelect = useCallback((channel: LiveChannel) => {
     setPlayerError('');
     setCurrent(channel);
-    if (typeof window !== 'undefined') {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
+    // 播放器已 sticky 钉在顶部，换台时不再把页面滚回顶部，
+    // 让用户停留在列表当前位置继续挑台、同时能看到画面状态
   }, []);
 
   return (
     <PageLayout activePath='/live'>
       <div className='px-4 sm:px-10 py-4 sm:py-8 overflow-visible'>
-        {/* 播放器区 */}
-        <div className='max-w-5xl mx-auto'>
+        {/* 播放器区：sticky 钉在视口顶部，下方列表独立滚动换台，画面始终可见。
+            底色取页面渐变顶部的近不透明色防列表透底；不用 backdrop-blur，
+            避免给播放器全屏（fixed 定位）制造包含块导致全屏错位 */}
+        <div className='sticky top-0 z-30 max-w-5xl mx-auto pt-3 sm:pt-4 pb-3 bg-[#eaf3f7]/95 dark:bg-gray-900/95 shadow-md'>
           {current ? (
             <>
               <LivePlayer
