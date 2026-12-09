@@ -29,10 +29,30 @@ export function getImageProxyUrl(): string | null {
 }
 
 /**
+ * 判断是否为豆瓣图床（doubanio.com）的图片
+ */
+function isDoubanImageUrl(url: string): boolean {
+  try {
+    const { hostname } = new URL(url);
+    return hostname === 'doubanio.com' || hostname.endsWith('.doubanio.com');
+  } catch {
+    return false;
+  }
+}
+
+/**
  * 处理图片 URL，如果设置了图片代理则使用代理
  */
 export function processImageUrl(originalUrl: string): string {
   if (!originalUrl) return originalUrl;
+
+  // 豆瓣图床防盗链已收紧（2026-12 实测）：无 Referer 返回 418、站外
+  // Referer 返回 403，仅放行豆瓣自家 Referer，浏览器直连（含
+  // referrerPolicy="no-referrer"）已无法加载。故豆瓣海报统一改走站内
+  // 图片代理 /api/image-proxy（该代理会带上 movie.douban.com 的 Referer）。
+  if (isDoubanImageUrl(originalUrl)) {
+    return `/api/image-proxy?url=${encodeURIComponent(originalUrl)}`;
+  }
 
   const proxyUrl = getImageProxyUrl();
   if (!proxyUrl) return originalUrl;

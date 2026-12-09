@@ -1,0 +1,99 @@
+import { NextResponse } from 'next/server';
+
+import { rewritePlaylist } from '@/lib/live';
+
+export const runtime = 'edge';
+
+// 直播流中转代理：本站是 HTTPS，订阅里大量频道流是 http:// 的 m3u8，
+// 浏览器会以混合内容拦截、且不少源站不给跨域头。统一经本站转发：
+// 播放列表内的分片/子列表地址逐条改写回本代理，形成完整代理链。
+// 本接口由 middleware 的登录门禁保护，不是公开代理。
+export async function GET(request: Request) {
+  const { searchParams } = new URL(request.url);
+  const target = searchParams.get('url');
+
+  if (!target) {
+    return NextResponse.json({ error: '缺少 url 参数' }, { status: 400 });
+  }
+
+  let targetUrl: URL;
+  try {
+    targetUrl = new URL(target);
+  } catch {
+    return NextResponse.json({ error: 'url 参数不合法' }, { status: 400 });
+  }
+  if (targetUrl.protocol !== 'http:' && targetUrl.protocol !== 'https:') {
+    return NextResponse.json({ error: '只允许 http/https 流' }, { status: 400 });
+  }
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 15000);
+
+  try {
+    const upstream = await fetch(targetUrl.toString(), {
+      signal: controller.signal,
+      redirect: 'follow',
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
+        Accept: '*/*',
+      },
+    });
+    clearTimeout(timeoutId);
+
+    if (!upstream.ok) {
+      return NextResponse.json(
+        { error: `上游返回 ${upstream.status}` },
+        { status: upstream.status }
+      );
+    }
+
+    const contentType = upstream.headers.get('content-type') || '';
+    const isPlaylist =
+      contentType.includes('mpegurl') ||
+      contentType.includes('vnd.apple') ||
+      targetUrl.pathname.endsWith('.m3u8');
+
+    if (isPlaylist) {
+      const text = await upstream.text();
+      if (!text.trimStart().startsWith('#EXTM3U')) {
+        return NextResponse.json(
+          { error: '上游返回的不是有效的播放列表' },
+          { status: 502 }
+        );
+      }
+      // 子列表/分片地址以最终响应 URL（跟随重定向后）为基准解析
+      const rewritten = rewritePlaylist(text, upstream.url || target);
+      return new Response(rewritten, {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/vnd.apple.mpegurl',
+          // 直播播放列表必须实时拉取，不缓存
+          'Cache-Control': 'no-cache',
+        },
+      });
+    }
+
+    // 分片/密钥等二进制内容：原样透传
+    if (!upstream.body) {
+      return NextResponse.json({ error: '上游响应无内容' }, { status: 502 });
+    }
+    const headers = new Headers();
+    headers.set(
+      'Content-Type',
+      contentType || 'application/octet-stream'
+    );
+    const contentLength = upstream.headers.get('content-length');
+    if (contentLength) {
+      headers.set('Content-Length', contentLength);
+    }
+    headers.set('Cache-Control', 'public, max-age=60');
+    return new Response(upstream.body, { status: 200, headers });
+  } catch (error) {
+    clearTimeout(timeoutId);
+    return NextResponse.json(
+      { error: '拉取直播流失败', details: (error as Error).message },
+      { status: 502 }
+    );
+  }
+}

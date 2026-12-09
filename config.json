@@ -44,5 +44,22 @@
       "api": "https://hhzyapi.com/api.php/provide/vod",
       "name": "豪华资源"
     }
-  }
+  },
+  "live_sources": [
+    {
+      "key": "vbskycn",
+      "name": "综合直播源",
+      "url": "https://raw.githubusercontent.com/vbskycn/iptv/master/tv/iptv4.m3u"
+    },
+    {
+      "key": "suxuang",
+      "name": "全频道源",
+      "url": "https://raw.githubusercontent.com/suxuang/myIPTV/main/ipv4.m3u"
+    },
+    {
+      "key": "iptvorg",
+      "name": "国际中文源",
+      "url": "https://iptv-org.github.io/iptv/countries/cn.m3u"
+    }
+  ]
 }

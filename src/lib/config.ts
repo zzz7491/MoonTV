@@ -12,11 +12,18 @@ export interface ApiSite {
   detail?: string;
 }
 
+export interface LiveSource {
+  key: string;
+  name: string;
+  url: string;
+}
+
 interface ConfigFileStruct {
   cache_time?: number;
   api_site: {
     [key: string]: ApiSite;
   };
+  live_sources?: LiveSource[];
   custom_category?: {
     name?: string;
     type: 'movie' | 'tv';
