@@ -1,0 +1,1 @@
+This file exists only to trigger a Cloudflare Pages redeployment of the current main branch (which already contains the 2026-12-08 source-pruning fix) after the Cloudflare GitHub App regained access to this repository on 2026-12-09. It has no effect on the app and can be deleted.
