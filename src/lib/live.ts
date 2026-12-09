@@ -14,11 +14,16 @@
 import type { LiveSource } from './config';
 import runtimeConfig from './runtime';
 
+/** 直播流格式：hls 走 hls.js/原生 HLS，flv 走 mpegts.js（MSE） */
+export type LiveStreamFormat = 'flv' | 'hls';
+
 export interface LiveChannel {
   name: string;
   logo: string;
   group: string;
   url: string;
+  /** 流格式标记，解析时按 URL 形态判定，随清单下发给前端选播放引擎 */
+  format: LiveStreamFormat;
   /** m3u 的 tvg-id，二期接 EPG 节目单（公共 EPG 订阅）时按此字段对齐，先预留 */
   tvgId?: string;
 }
@@ -66,6 +71,26 @@ export function getLiveSources(): LiveSource[] {
   return sources.filter((s) => s && s.url && /^https?:\/\//.test(s.url));
 }
 
+/**
+ * 302 跳 FLV 的聚合跳转域名：条目 URL 本身不带 .flv 后缀，靠域名识别。
+ * live.metshop.top 是虎牙/YY 轮播流的聚合跳转域名，实测其全部条目都
+ * 302 跳到 *.flv.huya.com 的 FLV 直播流（报告见
+ * ~/workspace/moontv-live/MOVIE-CHANNELS-REPORT.md）。
+ */
+const FLV_REDIRECT_HOSTS = new Set(['live.metshop.top']);
+
+/** 按 URL 形态判定流格式：metshop 跳转域名与 .flv 直链为 FLV，其余按 HLS 处理 */
+export function detectLiveFormat(url: string): LiveStreamFormat {
+  try {
+    const u = new URL(url);
+    if (FLV_REDIRECT_HOSTS.has(u.hostname)) return 'flv';
+    if (u.pathname.toLowerCase().endsWith('.flv')) return 'flv';
+    return 'hls';
+  } catch {
+    return url.toLowerCase().includes('.flv') ? 'flv' : 'hls';
+  }
+}
+
 /** 解析 m3u 文本为分组频道列表（保持源文件中的分组出现顺序） */
 export function parseM3u(text: string): LiveGroup[] {
   const lines = text.split(/\r?\n/);
@@ -108,7 +133,7 @@ export function parseM3u(text: string): LiveGroup[] {
       ) {
         seenUrls.add(url);
         const arr = groupMap.get(pending.group) || [];
-        arr.push({ ...pending, url });
+        arr.push({ ...pending, url, format: detectLiveFormat(url) });
         groupMap.set(pending.group, arr);
       }
       pending = null;
@@ -157,23 +182,13 @@ let liveCache: LiveCacheEntry | null = null;
 let liveInflight: Promise<LiveChannelsResult> | null = null;
 
 /**
- * 不可播条目过滤（2026-12-09 电影频道全灭排查结论，报告见
+ * FLV 条目处理（2026-12-09 电影频道全灭排查的后续，报告见
  * ~/workspace/moontv-live/MOVIE-CHANNELS-REPORT.md）：
- * live.metshop.top 是虎牙/YY 轮播流的聚合跳转域名，实测其全部条目都
- * 302 跳到 *.flv.huya.com 的 FLV 直播流（源是活的、双点实测 200），
- * 但本站播放器只有 hls.js、FLV 播不了，留在列表里用户点一个死一个
- * （转圈→加载失败）。在播放器支持 FLV 之前，先把这类条目滤掉，
- * 避免「满列表假频道」。若日后播放器接入 mpegts.js，删掉此过滤即可。
+ * metshop 虎牙/YY 轮播流（84 台）源是活的，只是 FLV 格式 hls.js 播不了。
+ * 播放器已接入 mpegts.js，这批条目不再过滤，解析时统一打 format 标记
+ * （见 detectLiveFormat），前端按标记选引擎；同名频道仍优先 HLS 地址，
+ * FLV 只在该台没有 HLS 地址时作播放入口。
  */
-const UNPLAYABLE_HOSTS = new Set(['live.metshop.top']);
-
-function isUnplayable(channel: LiveChannel): boolean {
-  try {
-    return UNPLAYABLE_HOSTS.has(new URL(channel.url).hostname);
-  } catch {
-    return false;
-  }
-}
 
 /** 跨源分组名对齐：iptv-org 的英文组名并入对应的中文组 */
 const GROUP_ALIASES: Record<string, string> = {
@@ -189,11 +204,18 @@ function looksLikeHls(url: string): boolean {
   }
 }
 
+/** 同名频道多地址择优打分：HLS 优先于 FLV，同为 HLS 再优先 .m3u8 直链 */
+function liveChannelScore(channel: LiveChannel): number {
+  return (
+    (channel.format === 'hls' ? 2 : 0) + (looksLikeHls(channel.url) ? 1 : 0)
+  );
+}
+
 /**
  * 多源合并（2026-12-09 改版）：旧逻辑是「第一个成功的源整表采用、其余
  * 源仅作整表备份」，结果 suxuang/iptv-org 里的好频道（如 CCTV-6 的可用
  * 地址）永远露不出来。改为：所有源都拉、按组名归并、同名频道只留一条
- * （优先 .m3u8 地址，其次先配置的源），单个源失败不影响其余源。
+ * （优先 HLS、其次 .m3u8 直链、再次先配置的源），单个源失败不影响其余源。
  */
 export function mergeLiveGroups(
   perSource: { source: LiveSource; groups: LiveGroup[] }[]
@@ -209,13 +231,10 @@ export function mergeLiveGroups(
       }
       const byName = groupMap.get(gname)!;
       for (const channel of group.channels) {
-        if (isUnplayable(channel)) continue;
         const key = channel.name.trim();
         const kept = byName.get(key);
-        if (!kept) {
-          byName.set(key, { ...channel, group: gname });
-        } else if (!looksLikeHls(kept.url) && looksLikeHls(channel.url)) {
-          // 同名频道已有非 HLS 地址、新地址是 HLS：换成更可能播得出的
+        if (!kept || liveChannelScore(channel) > liveChannelScore(kept)) {
+          // 首次出现，或新地址格式更优（HLS > FLV、.m3u8 直链优先）：采用新条目
           byName.set(key, { ...channel, group: gname });
         }
       }

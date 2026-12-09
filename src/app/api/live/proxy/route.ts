@@ -74,6 +74,31 @@ export async function GET(request: Request) {
       });
     }
 
+    // FLV 直播流（虎牙/YY 轮播台经 metshop 302 跳转而来）：无头无尾的
+    // 持续字节流，必须流式透传——不整段缓冲、不当分片缓存、不带
+    // Content-Length（上游本就没有），让 mpegts.js 边下边播。
+    const finalPath = (() => {
+      try {
+        return new URL(upstream.url || target).pathname.toLowerCase();
+      } catch {
+        return '';
+      }
+    })();
+    const isFlvStream =
+      contentType.includes('flv') || finalPath.endsWith('.flv');
+    if (isFlvStream) {
+      if (!upstream.body) {
+        return NextResponse.json(
+          { error: '上游响应无内容' },
+          { status: 502 }
+        );
+      }
+      const headers = new Headers();
+      headers.set('Content-Type', contentType || 'video/x-flv');
+      headers.set('Cache-Control', 'no-cache');
+      return new Response(upstream.body, { status: 200, headers });
+    }
+
     // 分片/密钥等二进制内容：原样透传
     if (!upstream.body) {
       return NextResponse.json({ error: '上游响应无内容' }, { status: 502 });

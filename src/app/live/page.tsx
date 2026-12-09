@@ -102,6 +102,7 @@ function LiveClient() {
             <>
               <LivePlayer
                 url={proxyUrl(current.url)}
+                format={current.format}
                 channelKey={`${current.group}:${current.name}:${current.url}`}
                 onError={setPlayerError}
               />
@@ -116,6 +117,11 @@ function LiveClient() {
                 <span className='text-xs px-2 py-0.5 rounded-full bg-red-500/15 text-red-600 dark:text-red-400'>
                   直播中
                 </span>
+                {current.format === 'flv' && (
+                  <span className='text-xs px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400'>
+                    FLV 流
+                  </span>
+                )}
               </div>
               {playerError && (
                 <p className='mt-2 text-sm text-red-500'>{playerError}</p>
@@ -212,6 +218,11 @@ function LiveClient() {
                         <span className='text-xs text-center text-gray-700 dark:text-gray-200 leading-tight line-clamp-2 w-full'>
                           {channel.name}
                         </span>
+                        {channel.format === 'flv' && (
+                          <span className='text-[10px] px-1.5 py-px rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 leading-tight'>
+                            FLV
+                          </span>
+                        )}
                       </button>
                     );
                   })}
