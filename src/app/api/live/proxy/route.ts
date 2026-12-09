@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 
 import { rewritePlaylist } from '@/lib/live';
+import { verifyStreamToken } from '@/lib/stream-token';
 
 export const runtime = 'edge';
 
@@ -23,6 +24,29 @@ const playlistCache = new Map<
 // 本接口由 middleware 的登录门禁保护，不是公开代理。
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
+
+  // 鉴权纵深（与 middleware 双侧同口径）：middleware 是权威门禁，本路由
+  // 再独立判一次，防止路由被单独暴露时成公开代理。放行条件二选一：
+  // 有效的 auth cookie（有效性由 middleware 验）或有效的 st 流令牌
+  // （绕开中转时跨域请求带不了 cookie）。带了 st 但无效/过期且无
+  // cookie → 401，绝不因为「带了个令牌的样子」就放行。
+  const streamToken = searchParams.get('st');
+  let tokenAuthed = false;
+  if (streamToken) {
+    tokenAuthed = await verifyStreamToken(streamToken);
+    if (!tokenAuthed) {
+      const cookieHeader = request.headers.get('cookie') || '';
+      if (!/(?:^|;\s*)auth=/.test(cookieHeader)) {
+        return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      }
+    }
+  }
+  // 令牌模式下改写子地址时逐条透传令牌（相对路径不自带查询串）；
+  // 且响应体里嵌着令牌，不进共享的播放列表短缓存（防串令牌给他人）
+  const rewriteExtraQuery = tokenAuthed
+    ? `&st=${encodeURIComponent(streamToken as string)}`
+    : '';
+
   const target = searchParams.get('url');
 
   if (!target) {
@@ -41,7 +65,8 @@ export async function GET(request: Request) {
 
   // 播放列表短缓存命中时直接返回，不回源（仅 .m3u8 目标才可能是列表；
   // 分片/FLV 的判定仍以下方实际上游响应为准，缓存里只存过列表文本）
-  if (targetUrl.pathname.endsWith('.m3u8')) {
+  // 令牌模式跳过缓存读：缓存体不含令牌，命中会让后续子请求丢令牌 401
+  if (!tokenAuthed && targetUrl.pathname.endsWith('.m3u8')) {
     const hit = playlistCache.get(targetUrl.toString());
     if (hit && hit.expiresAt > Date.now()) {
       return new Response(hit.body, {
@@ -92,17 +117,24 @@ export async function GET(request: Request) {
         );
       }
       // 子列表/分片地址以最终响应 URL（跟随重定向后）为基准解析
-      const rewritten = rewritePlaylist(text, upstream.url || target);
+      const rewritten = rewritePlaylist(
+        text,
+        upstream.url || target,
+        rewriteExtraQuery
+      );
       // 写入短缓存（容量上限内简单淘汰最旧一条）；子列表同样适用，
-      // 键是各自的请求 URL，互不影响
-      if (playlistCache.size >= PLAYLIST_CACHE_MAX_ENTRIES) {
-        const oldest = playlistCache.keys().next().value;
-        if (oldest) playlistCache.delete(oldest);
+      // 键是各自的请求 URL，互不影响。令牌模式不写：体里嵌着令牌，
+      // 不能存进共享缓存发给其他请求
+      if (!tokenAuthed) {
+        if (playlistCache.size >= PLAYLIST_CACHE_MAX_ENTRIES) {
+          const oldest = playlistCache.keys().next().value;
+          if (oldest) playlistCache.delete(oldest);
+        }
+        playlistCache.set(targetUrl.toString(), {
+          expiresAt: Date.now() + PLAYLIST_CACHE_TTL_MS,
+          body: rewritten,
+        });
       }
-      playlistCache.set(targetUrl.toString(), {
-        expiresAt: Date.now() + PLAYLIST_CACHE_TTL_MS,
-        body: rewritten,
-      });
       return new Response(rewritten, {
         status: 200,
         headers: {

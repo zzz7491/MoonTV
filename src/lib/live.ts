@@ -340,15 +340,24 @@ export async function getLiveChannels(
   return liveInflight;
 }
 
-/** 把上游播放列表中的 URI 逐条改写为本站代理地址（解决 http 混合内容与跨域） */
-export function rewritePlaylist(text: string, baseUrl: string): string {
+/**
+ * 把上游播放列表中的 URI 逐条改写为本站代理地址（解决 http 混合内容与跨域）。
+ * extraQuery（可选，追加式参数）：绕开中转的令牌模式下把 `&st=<令牌>` 逐条
+ * 带进子列表/分片/密钥地址——相对路径只跟随域名、不带查询串，令牌必须靠
+ * 这里显式透传，整条代理链才不断鉴权。不传时输出与原行为逐字一致。
+ */
+export function rewritePlaylist(
+  text: string,
+  baseUrl: string,
+  extraQuery = ''
+): string {
   const toProxy = (uri: string): string => {
     const trimmed = uri.trim();
     if (!trimmed || trimmed.startsWith('data:')) return uri;
     try {
       const abs = new URL(trimmed, baseUrl).toString();
       if (!/^https?:\/\//.test(abs)) return uri;
-      return `/api/live/proxy?url=${encodeURIComponent(abs)}`;
+      return `/api/live/proxy?url=${encodeURIComponent(abs)}${extraQuery}`;
     } catch {
       return uri;
     }

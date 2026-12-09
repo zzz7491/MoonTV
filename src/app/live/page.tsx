@@ -9,8 +9,28 @@ import type { LiveChannel, LiveChannelsResult } from '@/lib/live';
 import LivePlayer from '@/components/LivePlayer';
 import PageLayout from '@/components/PageLayout';
 
-function proxyUrl(rawUrl: string): string {
-  return `/api/live/proxy?url=${encodeURIComponent(rawUrl)}`;
+/** 直播流绕开中转的直连凭据（服务端 /api/live/stream-token 签发） */
+interface StreamAccess {
+  directBase: string;
+  token: string;
+  expiresAt: number;
+}
+
+/** 令牌剩余不足 10 分钟视为临期，起播前先续领，避免播放中途分片 401 */
+const STREAM_TOKEN_REFRESH_MARGIN_MS = 10 * 60 * 1000;
+
+function proxyUrl(rawUrl: string, access: StreamAccess | null): string {
+  const rel = `/api/live/proxy?url=${encodeURIComponent(rawUrl)}`;
+  // 未启用绕开中转（服务端未配置）或令牌临期未续上时保持同源相对路径，
+  // 与未改造前行为一致；启用时拼直连域名 + 令牌，流字节不过中转。
+  // 后续子列表/分片地址由服务端改写为相对路径，天然跟随本地址的域名。
+  if (
+    access &&
+    access.expiresAt - Date.now() > STREAM_TOKEN_REFRESH_MARGIN_MS
+  ) {
+    return `${access.directBase}${rel}&st=${encodeURIComponent(access.token)}`;
+  }
+  return rel;
 }
 
 function fmtTime(ms: number): string {
@@ -54,6 +74,8 @@ function LiveClient() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [current, setCurrent] = useState<LiveChannel | null>(null);
+  // 直连凭据：null = 未启用/未领到，播放地址走同源老路
+  const [streamAccess, setStreamAccess] = useState<StreamAccess | null>(null);
   const [playerError, setPlayerError] = useState('');
   const [keyword, setKeyword] = useState('');
   // 当前选中频道的节目单（卡 15 EPG）；null 表示未取到/无此频道数据
@@ -85,6 +107,28 @@ function LiveClient() {
   useEffect(() => {
     load();
   }, [load]);
+
+  // 领直连令牌：失败/未启用一律静默保持 null（走同源老路），不打扰观看
+  const fetchStreamAccess = useCallback(async () => {
+    try {
+      const resp = await fetch('/api/live/stream-token');
+      if (!resp.ok) return;
+      const json = await resp.json();
+      if (json.enabled && json.directBase && json.token) {
+        setStreamAccess({
+          directBase: json.directBase,
+          token: json.token,
+          expiresAt: json.expiresAt,
+        });
+      }
+    } catch {
+      // 静默降级
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchStreamAccess();
+  }, [fetchStreamAccess]);
 
   // 选中频道变化时拉它的节目单；清单响应没带 EPG 时整段跳过（功能未启用）
   const epgAvailable = !!data?.epg;
@@ -131,12 +175,22 @@ function LiveClient() {
       .filter((g) => g.channels.length > 0);
   }, [data, keyword]);
 
-  const handleSelect = useCallback((channel: LiveChannel) => {
-    setPlayerError('');
-    setCurrent(channel);
-    // 播放器已 sticky 钉在顶部，换台时不再把页面滚回顶部，
-    // 让用户停留在列表当前位置继续挑台、同时能看到画面状态
-  }, []);
+  const handleSelect = useCallback(
+    (channel: LiveChannel) => {
+      setPlayerError('');
+      // 令牌临期时先续领再换台，避免新台起播后不久分片 401
+      if (
+        streamAccess &&
+        streamAccess.expiresAt - Date.now() <= STREAM_TOKEN_REFRESH_MARGIN_MS
+      ) {
+        fetchStreamAccess();
+      }
+      setCurrent(channel);
+      // 播放器已 sticky 钉在顶部，换台时不再把页面滚回顶部，
+      // 让用户停留在列表当前位置继续挑台、同时能看到画面状态
+    },
+    [streamAccess, fetchStreamAccess]
+  );
 
   return (
     <PageLayout activePath='/live'>
@@ -148,7 +202,7 @@ function LiveClient() {
           {current ? (
             <>
               <LivePlayer
-                url={proxyUrl(current.url)}
+                url={proxyUrl(current.url, streamAccess)}
                 format={current.format}
                 channelKey={`${current.group}:${current.name}:${current.url}`}
                 onError={setPlayerError}

@@ -3,6 +3,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { getAuthInfoFromCookie } from '@/lib/auth';
+import { verifyStreamToken } from '@/lib/stream-token';
 
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
@@ -18,6 +19,18 @@ export async function middleware(request: NextRequest) {
     // 如果没有设置密码，重定向到警告页面
     const warningUrl = new URL('/warning', request.url);
     return NextResponse.redirect(warningUrl);
+  }
+
+  // 直播流绕开中转的令牌通道：仅 /api/live/proxy 这一个路径认 st 令牌
+  // （作用域写死在此处精确匹配 + 令牌签名消息内），跨域直连域名过来的
+  // 播放请求带不了本站 cookie，凭短时令牌放行；令牌拿去访问任何其他
+  // 接口都不认，仍走下面的 cookie 门禁。令牌无效则落回 cookie 口径，
+  // 无 cookie 时最终仍是 401，与现行一致。
+  if (pathname === '/api/live/proxy') {
+    const streamToken = request.nextUrl.searchParams.get('st');
+    if (streamToken && (await verifyStreamToken(streamToken))) {
+      return NextResponse.next();
+    }
   }
 
   // 从cookie获取认证信息
