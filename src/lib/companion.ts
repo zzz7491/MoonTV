@@ -3,8 +3,9 @@
 /**
  * Mac 伴随服务（moontv-companion）适配层 —— 第 3 批唯一的对接面。
  *
- * 契约：v1.1（~/workspace/moontv-companion/CONTRACT.md，2026-12-09 修订，
- * 伴随服务侧承诺不单方面变更）。与契约的对齐情况：
+ * 契约：v1.2（~/workspace/moontv-companion/CONTRACT.md，2026-12-09 修订，
+ * 伴随服务侧承诺不单方面变更；v1.2 仅新增 /v1/bilibili/* 代请求）。
+ * 与契约的对齐情况：
  * - 基址/令牌只读环境变量 COMPANION_BASE_URL / COMPANION_TOKEN
  *   （令牌按契约存 Pages Secrets，绝不进 D1 明文与 Git）。
  * - 伴随服务地址是站长部署时配置的可信地址，按 PLAN 红线 3 走单独
@@ -186,6 +187,39 @@ export async function companionProbe(url: string): Promise<{
     15000
   );
 }
+
+/**
+ * 契约 v1.2：Bilibili 公开 API 代请求。伴随服务以家里出口请求上游，
+ * 上游 JSON 原样置于信封 data 返回（code 由 bilibili.ts 判定成败/
+ * 风控）；本层只负责把三个端点按契约路径调通，结构不做解读。
+ */
+/* eslint-disable @typescript-eslint/no-explicit-any */
+export async function companionBilibiliPopular(
+  pn: number,
+  ps: number
+): Promise<any> {
+  return companionFetch<any>(
+    `/v1/bilibili/popular?pn=${pn}&ps=${ps}`,
+    {},
+    15000
+  );
+}
+
+/** GET /v1/bilibili/nav —— 供 bilibili.ts 取 WBI mixin key */
+export async function companionBilibiliNav(): Promise<any> {
+  return companionFetch<any>('/v1/bilibili/nav', {}, 15000);
+}
+
+/**
+ * GET /v1/bilibili/search?<signedQuery> —— query 串须为 bilibili.ts
+ * 已完成 WBI 签名的成品；buvid 由伴随服务自行附带，本层不处理。
+ */
+export async function companionBilibiliSearch(
+  signedQuery: string
+): Promise<any> {
+  return companionFetch<any>(`/v1/bilibili/search?${signedQuery}`, {}, 20000);
+}
+/* eslint-enable @typescript-eslint/no-explicit-any */
 
 /** GET /v1/downloads —— 伴随服务任务列表（创建时间倒序，最多 100 条） */
 export async function companionListTasks(): Promise<CompanionTaskRaw[]> {

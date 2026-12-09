@@ -1,13 +1,25 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, no-console */
 
 // Bilibili 板块（卡 2）：只用公开接口——热门（x/web-interface/
-// popular）与搜索（x/web-interface/search/type + WBI 签名）。
+// popular）与搜索（x/web-interface/wbi/search/type + WBI 签名；旧
+// search/type 路径上游已改回 HTML 错误页，直连与代请求统一走 wbi 路径）。
 // WBI 签名是 Bilibili 公开的接口签名算法（nav 接口取 img/sub
 // key、固定置换表生成 mixin key、参数排序后 MD5），实现思路与
 // Enhanced 的 bilibili-wbi.ts 一致（CC BY-NC-SA），代码自研。
 // 不做扫码登录、不存 Cookie；播放走官方 embed 播放器 iframe，
 // 不过本站流量、不碰任何登录态接口。
+//
+// 出口回落（契约 v1.2）：本站部署在 Cloudflare，机房出口 IP 直连
+// B 站 API 常被风控（-412 等）。数据层一律「先直连、失败或命中
+// 风控错误码即经 Mac 伴随服务（家里出口）代请求回落」；伴随未
+// 配置或代请求亦失败时抛错，路由层保持既有静默降级口径。
 
+import {
+  companionBilibiliNav,
+  companionBilibiliPopular,
+  companionBilibiliSearch,
+  isCompanionConfigured,
+} from './companion';
 import { withMemoryCache } from './memory-cache';
 import { PlatformVideoItem } from './types';
 
@@ -177,10 +189,47 @@ async function getBuvid(): Promise<string> {
   });
 }
 
+/** B 站风控类错误码：命中即视为直连被风控，触发伴随代请求回落 */
+const RISK_CONTROL_CODES = new Set([-412, -352, -799, -509]);
+
+function isRiskControl(data: any): boolean {
+  return (
+    !!data && typeof data.code === 'number' && RISK_CONTROL_CODES.has(data.code)
+  );
+}
+
+/**
+ * 直连优先、伴随回落的统一取数口径：
+ * - 直连成功且未命中风控码 → 用直连结果；
+ * - 直连抛错（网络/HTTP/非 JSON）或命中风控码 → 改走伴随代请求；
+ * - 伴随未配置 → 原样抛直连错误（保持未配伴随时的既有行为）；
+ * - 伴随亦失败 → 抛伴随错误，路由层统一降级为 upstream_unavailable。
+ */
+async function biliWithFallback(
+  directFn: () => Promise<any>,
+  companionFn: () => Promise<any>
+): Promise<any> {
+  try {
+    const data = await directFn();
+    if (isRiskControl(data)) {
+      throw new Error(
+        `Bilibili 风控拦截 code=${data.code} ${data.message || ''}`
+      );
+    }
+    return data;
+  } catch (e) {
+    if (!isCompanionConfigured()) throw e;
+    return companionFn();
+  }
+}
+
 /** 取 WBI mixin key（nav 公开接口，内存缓存 1 小时） */
 async function getMixinKey(): Promise<string> {
   return withMemoryCache('bilibili:wbi-mixin', 60 * 60 * 1000, async () => {
-    const data = await fetchJson('https://api.bilibili.com/x/web-interface/nav');
+    const data = await biliWithFallback(
+      () => fetchJson('https://api.bilibili.com/x/web-interface/nav'),
+      () => companionBilibiliNav()
+    );
     const imgUrl: string = data?.data?.wbi_img?.img_url || '';
     const subUrl: string = data?.data?.wbi_img?.sub_url || '';
     const imgKey = imgUrl.slice(imgUrl.lastIndexOf('/') + 1, imgUrl.lastIndexOf('.'));
@@ -233,13 +282,17 @@ function normalizeBiliItem(raw: any): PlatformVideoItem | null {
   };
 }
 
-/** 热门（公开接口，无需签名） */
+/** 热门（公开接口，无需签名；直连被风控时经伴随代请求回落） */
 export async function getBilibiliPopular(
   pn = 1,
   ps = 20
 ): Promise<PlatformVideoItem[]> {
-  const data = await fetchJson(
-    `https://api.bilibili.com/x/web-interface/popular?ps=${ps}&pn=${pn}`
+  const data = await biliWithFallback(
+    () =>
+      fetchJson(
+        `https://api.bilibili.com/x/web-interface/popular?ps=${ps}&pn=${pn}`
+      ),
+    () => companionBilibiliPopular(pn, ps)
   );
   if (data?.code !== 0) throw new Error(`Bilibili 热门接口 code=${data?.code}`);
   const list: any[] = data?.data?.list || [];
@@ -248,13 +301,13 @@ export async function getBilibiliPopular(
     .filter((x): x is PlatformVideoItem => x !== null);
 }
 
-/** 搜索（WBI 签名） */
-export async function searchBilibili(
+/** 构造已 WBI 签名的搜索 query 串（直连与代请求共用，只换出口） */
+async function buildSignedSearchQuery(
   keyword: string,
-  page = 1
-): Promise<PlatformVideoItem[]> {
+  page: number
+): Promise<string> {
   const mixinKey = await getMixinKey();
-  const query = signWbiParams(
+  return signWbiParams(
     {
       search_type: 'video',
       keyword,
@@ -266,10 +319,26 @@ export async function searchBilibili(
     mixinKey,
     Math.floor(Date.now() / 1000)
   );
-  const data = await fetchJson(
-    `https://api.bilibili.com/x/web-interface/search/type?${query}`,
-    8000,
-    true
+}
+
+/** 搜索（WBI 签名；直连被风控时经伴随代请求回落，buvid 由伴随附带） */
+export async function searchBilibili(
+  keyword: string,
+  page = 1
+): Promise<PlatformVideoItem[]> {
+  const data = await biliWithFallback(
+    async () => {
+      const query = await buildSignedSearchQuery(keyword, page);
+      return fetchJson(
+        `https://api.bilibili.com/x/web-interface/wbi/search/type?${query}`,
+        8000,
+        true
+      );
+    },
+    async () => {
+      const query = await buildSignedSearchQuery(keyword, page);
+      return companionBilibiliSearch(query);
+    }
   );
   if (data?.code !== 0) {
     throw new Error(`Bilibili 搜索接口 code=${data?.code} ${data?.message || ''}`);
