@@ -3,6 +3,7 @@
 import { Radio, RefreshCw, Search } from 'lucide-react';
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 
+import type { EpgProgramme } from '@/lib/epg';
 import type { LiveChannel, LiveChannelsResult } from '@/lib/live';
 
 import LivePlayer from '@/components/LivePlayer';
@@ -10,6 +11,19 @@ import PageLayout from '@/components/PageLayout';
 
 function proxyUrl(rawUrl: string): string {
   return `/api/live/proxy?url=${encodeURIComponent(rawUrl)}`;
+}
+
+function fmtTime(ms: number): string {
+  return new Date(ms).toLocaleTimeString('zh-CN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+}
+
+/** EPG 在清单响应里的键：tvgId 优先、无则台名（与服务端合并口径一致） */
+function epgKeyOf(channel: LiveChannel): string {
+  return channel.tvgId || channel.name;
 }
 
 function ChannelLogo({ channel }: { channel: LiveChannel }) {
@@ -42,6 +56,8 @@ function LiveClient() {
   const [current, setCurrent] = useState<LiveChannel | null>(null);
   const [playerError, setPlayerError] = useState('');
   const [keyword, setKeyword] = useState('');
+  // 当前选中频道的节目单（卡 15 EPG）；null 表示未取到/无此频道数据
+  const [epgList, setEpgList] = useState<EpgProgramme[] | null>(null);
 
   const load = useCallback(async (refresh = false) => {
     setLoading(true);
@@ -69,6 +85,37 @@ function LiveClient() {
   useEffect(() => {
     load();
   }, [load]);
+
+  // 选中频道变化时拉它的节目单；清单响应没带 EPG 时整段跳过（功能未启用）
+  const epgAvailable = !!data?.epg;
+  useEffect(() => {
+    if (!current || !epgAvailable) {
+      setEpgList(null);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const params = new URLSearchParams({ name: current.name });
+        if (current.tvgId) params.set('tvgId', current.tvgId);
+        const resp = await fetch(`/api/live/epg?${params.toString()}`);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const json = await resp.json();
+        if (!cancelled) {
+          setEpgList(
+            Array.isArray(json.programmes) && json.programmes.length > 0
+              ? (json.programmes as EpgProgramme[])
+              : null
+          );
+        }
+      } catch {
+        if (!cancelled) setEpgList(null);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [current, epgAvailable]);
 
   const filteredGroups = useMemo(() => {
     if (!data) return [];
@@ -123,6 +170,34 @@ function LiveClient() {
                   </span>
                 )}
               </div>
+              {/* EPG 正在播/下一档（有数据才显示） */}
+              {(() => {
+                const nn = data?.epg?.[epgKeyOf(current)];
+                if (!nn) return null;
+                return (
+                  <div className='mt-1.5 text-sm text-gray-600 dark:text-gray-300 space-y-0.5'>
+                    {nn.current && (
+                      <p>
+                        正在播：
+                        <span className='text-gray-900 dark:text-gray-100 font-medium'>
+                          {nn.current.title}
+                        </span>
+                        <span className='ml-2 text-xs text-gray-400'>
+                          {fmtTime(nn.current.start)}–{fmtTime(nn.current.stop)}
+                        </span>
+                      </p>
+                    )}
+                    {nn.next && (
+                      <p className='text-xs text-gray-500 dark:text-gray-400'>
+                        下一档：{nn.next.title}
+                        <span className='ml-2 text-gray-400'>
+                          {fmtTime(nn.next.start)} 开始
+                        </span>
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
               {playerError && (
                 <p className='mt-2 text-sm text-red-500'>{playerError}</p>
               )}
@@ -133,6 +208,46 @@ function LiveClient() {
             </div>
           )}
         </div>
+
+        {/* 当前频道节目单（EPG）：按时间往下翻，正在播的高亮 */}
+        {current && epgList && (
+          <div className='max-w-5xl mx-auto mt-4 rounded-lg border border-gray-200/70 dark:border-gray-700/70 bg-white/50 dark:bg-gray-800/50'>
+            <div className='px-3 py-2 text-xs font-medium text-gray-500 dark:text-gray-400 border-b border-gray-200/60 dark:border-gray-700/60'>
+              {current.name} · 节目单
+              {data?.epgStale && (
+                <span className='ml-2 text-amber-500'>
+                  （节目源暂不可达，显示上次数据）
+                </span>
+              )}
+            </div>
+            <ul className='max-h-56 overflow-y-auto overscroll-contain divide-y divide-gray-100 dark:divide-gray-700/50'>
+              {epgList.map((p, i) => {
+                const nowMs = Date.now();
+                const isCurrent = p.start <= nowMs && nowMs < p.stop;
+                return (
+                  <li
+                    key={`${p.start}-${p.title}-${i}`}
+                    className={`flex items-baseline gap-3 px-3 py-1.5 text-sm ${
+                      isCurrent
+                        ? 'bg-green-500/10 text-gray-900 dark:text-gray-100'
+                        : 'text-gray-600 dark:text-gray-300'
+                    }`}
+                  >
+                    <span className='shrink-0 text-xs text-gray-400 tabular-nums'>
+                      {fmtTime(p.start)}–{fmtTime(p.stop)}
+                    </span>
+                    <span className='flex-1 leading-snug'>{p.title}</span>
+                    {isCurrent && (
+                      <span className='shrink-0 text-[10px] px-1.5 py-px rounded bg-red-500/15 text-red-600 dark:text-red-400'>
+                        正在播
+                      </span>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
 
         {/* 工具栏 */}
         <div className='max-w-5xl mx-auto mt-6 flex flex-col sm:flex-row sm:items-center gap-3'>
@@ -218,6 +333,11 @@ function LiveClient() {
                         <span className='text-xs text-center text-gray-700 dark:text-gray-200 leading-tight line-clamp-2 w-full'>
                           {channel.name}
                         </span>
+                        {data?.epg?.[epgKeyOf(channel)]?.current && (
+                          <span className='text-[10px] text-center text-gray-400 dark:text-gray-500 leading-tight line-clamp-1 w-full'>
+                            {data.epg[epgKeyOf(channel)]!.current!.title}
+                          </span>
+                        )}
                         {channel.format === 'flv' && (
                           <span className='text-[10px] px-1.5 py-px rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 leading-tight'>
                             FLV

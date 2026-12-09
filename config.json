@@ -59,12 +59,14 @@
     {
       "key": "vbskycn",
       "name": "综合直播源",
-      "url": "https://raw.githubusercontent.com/vbskycn/iptv/master/tv/iptv4.m3u"
+      "url": "https://raw.githubusercontent.com/vbskycn/iptv/master/tv/iptv4.m3u",
+      "epg": "http://epg.51zmt.top:8000/e.xml"
     },
     {
       "key": "suxuang",
       "name": "全频道源",
-      "url": "https://raw.githubusercontent.com/suxuang/myIPTV/main/ipv4.m3u"
+      "url": "https://raw.githubusercontent.com/suxuang/myIPTV/main/ipv4.m3u",
+      "epg": "https://epg.pw/xmltv/epg_CN.xml"
     },
     {
       "key": "iptvorg",

@@ -23,6 +23,16 @@ CC BY-NC-SA 4.0 授权的代码，按协议要求在此署名；相关改编部�
   Node 式反爬验证链、Puppeteer 兜底），主数据源改为豆瓣移动端公开
   接口（rexxar interests），网页 HTML 解析仅作带 Cookie 时的兜底；
   限速保留最小请求间隔一档，拉取失败静默隐藏不阻塞页面。
+- **TMDB 详情增强**（`src/lib/tmdb.ts`、`src/app/api/tmdb/route.ts`、
+  `src/components/TmdbEnhance.tsx`）：借鉴 Enhanced 的
+  `src/lib/tmdb.client.ts` 封装与归一化思路（search 匹配 →
+  detail/credits/images/similar）后按本站结构重写。
+
+## 官方 LunaTV（MoonTechLab/LunaTV，CC BY-NC-SA 4.0）
+
+- **直播 EPG 节目单**（`src/lib/epg.ts`、`src/app/api/live/epg/route.ts`）：
+  借鉴官方 LunaTV 的 parseEpg 思路（服务端 XMLTV 解析、按频道过滤、
+  缓存容错）后按本站结构重写。
 
 ## MoonTVPlus
 

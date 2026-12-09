@@ -28,6 +28,7 @@ import EpisodeSelector from '@/components/EpisodeSelector';
 import PageLayout from '@/components/PageLayout';
 import CommentSection from '@/components/play/CommentSection';
 import ExternalPlayerMenu from '@/components/play/ExternalPlayerMenu';
+import TmdbEnhance from '@/components/TmdbEnhance';
 
 // 扩展 HTMLVideoElement 类型以支持 hls 属性
 declare global {
@@ -1486,6 +1487,13 @@ function PlayPageClient() {
                   {detail.desc}
                 </div>
               )}
+              {/* TMDB 增强（卡 8）：演职员/剧照/相似影片；未配置 Key
+                  或未匹配时组件自动不渲染，不影响原有详情展示 */}
+              <TmdbEnhance
+                title={videoTitle}
+                year={detail?.year || videoYear}
+                typeName={detail?.type_name}
+              />
             </div>
           </div>
 

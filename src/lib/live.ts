@@ -12,6 +12,7 @@
 //   缓存则返回旧缓存（stale-if-error），绝不返回空列表。
 
 import type { LiveSource } from './config';
+import type { EpgNowNext } from './epg';
 import runtimeConfig from './runtime';
 
 /** 直播流格式：hls 走 hls.js/原生 HLS，flv 走 mpegts.js（MSE） */
@@ -42,6 +43,14 @@ export interface LiveChannelsResult {
   fetchedAt: number;
   /** true 表示源站全部拉取失败、返回的是上一次的缓存清单 */
   stale: boolean;
+  /**
+   * EPG「正在播/下一档」（卡 15）：键为频道的 tvgId（无 tvgId 时为台名），
+   * 由 channels 接口在清单之外合并 EPG 数据后附加；EPG 未启用/无数据时
+   * 整个字段缺省，前端据此决定是否显示节目信息。
+   */
+  epg?: Record<string, EpgNowNext>;
+  /** true 表示 EPG 本次刷新失败、给的是旧缓存的节目数据 */
+  epgStale?: boolean;
 }
 
 /** 直播清单缓存 TTL：1 小时 */

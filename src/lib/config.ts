@@ -18,6 +18,9 @@ export interface LiveSource {
   key: string;
   name: string;
   url: string;
+  /** 可选 EPG（XMLTV）订阅地址，卡 15 直播节目单用；多个源可各配一份，
+   *  服务端合并解析、按 tvg-id/台名匹配，见 src/lib/epg.ts */
+  epg?: string;
 }
 
 interface ConfigFileStruct {

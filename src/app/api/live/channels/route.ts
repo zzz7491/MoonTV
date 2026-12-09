@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 
 import { sharedCacheHeaders } from '@/lib/cache-headers';
+import { epgCandidateKeys, getEpg, getEpgNowNext } from '@/lib/epg';
 import { getLiveChannels } from '@/lib/live';
 
 export const runtime = 'edge';
@@ -24,6 +25,35 @@ export async function GET(request: Request) {
 
   try {
     const result = await getLiveChannels(force);
+
+    // 卡 15：合并 EPG「正在播/下一档」进清单响应。EPG 是纯增强——
+    // 未启用、无数据或拉取失败都只是不带 epg 字段，清单照常返回；
+    // 且合并最多等 8 秒：EPG 文件是 MB 级、冷拉取可能几十秒，绝不
+    // 让节目单拖住频道清单（超时后后台刷新继续，下次打开即有）。
+    try {
+      const epg = await Promise.race([
+        getEpg(force),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 8000)),
+      ]);
+      if (epg) {
+        const map: NonNullable<typeof result.epg> = {};
+        for (const group of result.groups) {
+          for (const channel of group.channels) {
+            const nn = getEpgNowNext(epg, epgCandidateKeys(channel));
+            if (nn) {
+              map[channel.tvgId || channel.name] = nn;
+            }
+          }
+        }
+        if (Object.keys(map).length > 0) {
+          result.epg = map;
+          result.epgStale = epg.stale;
+        }
+      }
+    } catch (e) {
+      console.error('EPG 合并失败（不影响频道清单）:', e);
+    }
+
     return NextResponse.json(result, {
       headers: force
         ? { 'Cache-Control': 'private, no-cache' }
