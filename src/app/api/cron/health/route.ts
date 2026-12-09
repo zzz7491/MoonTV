@@ -15,6 +15,8 @@
 //   - live：直播频道探测一个轮转切片（落库），死台过滤在清单侧生效
 //   - subscription：强制拉取并应用配置订阅一次（不受 AutoUpdate 影响）
 //   - all：sources + live +（AutoUpdate 开启时）subscription
+//   - 任一 POST 在主任务后都顺带做热点预热（豆瓣分类 + 短剧默认
+//     视图，结果记在响应 prewarm 字段；失败静默，不影响主任务）
 // GET：同鉴权，返回已落库的测活结果（外部监控/管理端共用）。
 
 import { NextRequest, NextResponse } from 'next/server';
@@ -23,6 +25,7 @@ import { getAuthInfoFromCookie } from '@/lib/auth';
 import { getConfig } from '@/lib/config';
 import { getLiveChannels } from '@/lib/live';
 import { runLiveHealthRound } from '@/lib/live-health';
+import { runPrewarm } from '@/lib/prewarm';
 import { getSourceHealthList, runSourceHealthRound } from '@/lib/source-health';
 import {
   applySubscription,
@@ -122,6 +125,15 @@ export async function POST(request: NextRequest) {
       (run === 'all' && config.ConfigSubscription?.AutoUpdate)
     ) {
       result.subscription = await runSubscriptionOnce();
+    }
+
+    // 热点预热（perf2 修法 3）：豆瓣首页分类 + 短剧默认视图的服务端
+    // 缓存顺带热好。逐项失败静默、单独计时、总时长有硬上限，结果
+    // 只记进响应供巡检看，绝不拖垮上面的测活主任务。
+    try {
+      result.prewarm = await runPrewarm();
+    } catch (e) {
+      result.prewarm = { error: (e as Error).message };
     }
 
     return NextResponse.json(result, {

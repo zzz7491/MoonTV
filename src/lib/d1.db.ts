@@ -762,6 +762,19 @@ export class D1Storage implements IStorage {
     };
   }
 
+  /**
+   * 删除一条镜像行。磁力存量镜像补发（engine_pending → 伴随任务）
+   * 时用：新行以伴随任务 id 落盘后删旧行，避免同一任务双份展示。
+   */
+  async deleteDownloadTask(username: string, id: string): Promise<void> {
+    await this.ensureDownloadTables();
+    const db = await this.getDatabase();
+    await db
+      .prepare('DELETE FROM download_tasks WHERE username = ? AND id = ?')
+      .bind(username, id)
+      .run();
+  }
+
   // ---------- 管理员配置历史（订阅覆盖前备份 / 一键回滚） ----------
   async addAdminConfigHistory(
     configJson: string,

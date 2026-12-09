@@ -2,59 +2,8 @@ import { NextResponse } from 'next/server';
 
 import { sharedCacheHeaders } from '@/lib/cache-headers';
 import { getCacheTime } from '@/lib/config';
-import { withMemoryCache } from '@/lib/memory-cache';
+import { getDoubanCategoryData } from '@/lib/douban.server';
 import { DoubanItem, DoubanResult } from '@/lib/types';
-
-interface DoubanCategoryApiResponse {
-  total: number;
-  items: Array<{
-    id: string;
-    title: string;
-    card_subtitle: string;
-    pic: {
-      large: string;
-      normal: string;
-    };
-    rating: {
-      value: number;
-    };
-  }>;
-}
-
-async function fetchDoubanData(
-  url: string
-): Promise<DoubanCategoryApiResponse> {
-  // 添加超时控制
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 10000); // 10秒超时
-
-  // 设置请求选项，包括信号和头部
-  const fetchOptions = {
-    signal: controller.signal,
-    headers: {
-      'User-Agent':
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36',
-      Referer: 'https://movie.douban.com/',
-      Accept: 'application/json, text/plain, */*',
-      Origin: 'https://movie.douban.com',
-    },
-  };
-
-  try {
-    // 尝试直接访问豆瓣API
-    const response = await fetch(url, fetchOptions);
-    clearTimeout(timeoutId);
-
-    if (!response.ok) {
-      throw new Error(`HTTP error! Status: ${response.status}`);
-    }
-
-    return await response.json();
-  } catch (error) {
-    clearTimeout(timeoutId);
-    throw error;
-  }
-}
 
 export const runtime = 'edge';
 
@@ -97,17 +46,19 @@ export async function GET(request: Request) {
     );
   }
 
-  const target = `https://m.douban.com/rexxar/api/v2/subject/recent_hot/${kind}?start=${pageStart}&limit=${pageLimit}&category=${category}&type=${type}`;
-
   const cacheTime = await getCacheTime();
 
   try {
-    // 调用豆瓣 API（函数内内存缓存兜底：边缘未命中时同隔离内不重复现拉豆瓣）
-    const doubanData = await withMemoryCache(
-      `douban:categories:${target}`,
-      cacheTime * 1000,
-      () => fetchDoubanData(target)
-    );
+    // 调用豆瓣 API（函数内内存缓存兜底：边缘未命中时同隔离内不重复
+    // 现拉豆瓣；拉取与缓存键收敛在 lib/douban.server.ts，cron 预热
+    // 与本路由共用同一份缓存）
+    const doubanData = await getDoubanCategoryData({
+      kind,
+      category,
+      type,
+      pageLimit,
+      pageStart,
+    });
 
     // 转换数据格式
     const list: DoubanItem[] = doubanData.items.map((item) => ({

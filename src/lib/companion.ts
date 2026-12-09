@@ -3,7 +3,7 @@
 /**
  * Mac 伴随服务（moontv-companion）适配层 —— 第 3 批唯一的对接面。
  *
- * 契约：v1.0.0（~/workspace/moontv-companion/CONTRACT.md，2026-12-09 发布，
+ * 契约：v1.1（~/workspace/moontv-companion/CONTRACT.md，2026-12-09 修订，
  * 伴随服务侧承诺不单方面变更）。与契约的对齐情况：
  * - 基址/令牌只读环境变量 COMPANION_BASE_URL / COMPANION_TOKEN
  *   （令牌按契约存 Pages Secrets，绝不进 D1 明文与 Git）。
@@ -12,15 +12,13 @@
  *   地址），用户输入的 URL 校验在调用方路由完成。
  * - 响应信封 {ok:true,data} / {ok:false,error:{code,message}} 在本层
  *   统一拆解，上层只见 CompanionTask 或 CompanionError。
- * - 契约 v1 与 PLAN 假设的差异（全部收敛在本层，不外溢）：
- *   1) 契约只有 kind=hls|file 两种下载；PLAN 卡 11 的磁力执行
- *      （qBittorrent/OpenList 离线）不在 v1 内 → createDownloadTask 对
- *      magnet: 直接抛 ENGINE_PENDING，由上层落 D1 镜像记
- *      engine_pending，等契约 v1.1 补磁力端点后只改本层。
- *   2) 进度只有 progressBytes 字节数、无百分比（HLS 无总时长口径），
- *      展示层按字节数+状态呈现，不伪造百分比。
- *   3) 任务对象字段与本站 DownloadTask 的差异（username 归属）在
- *      downloads.ts 服务层补齐，本层只做契约字段映射。
+ * - 契约 v1.1 起 POST /v1/downloads 承接 kind=magnet（webtorrent
+ *   执行），磁力任务与 hls/file 共用同一状态机与端点，本层不再对
+ *   magnet: 做短路拦截。任务对象新增 totalBytes / progressPercent /
+ *   downloadSpeed / numPeers 四字段（磁力口径），映射时带上；老镜像
+ *   缺这些字段时展示层按 0/null 兜底（契约对接注意事项 4）。
+ * - 任务对象字段与本站 DownloadTask 的差异（username 归属）在
+ *   downloads.ts 服务层补齐，本层只做契约字段映射。
  */
 
 import type { DownloadKind, DownloadTask } from './download.types';
@@ -35,9 +33,6 @@ export class CompanionError extends Error {
     this.status = status;
   }
 }
-
-/** 契约 v1 未覆盖磁力执行时的专用错误码（站点内部口径，非契约码） */
-export const COMPANION_ENGINE_PENDING = 'ENGINE_PENDING';
 
 export interface CompanionConfig {
   baseUrl: string;
@@ -111,9 +106,16 @@ export interface CompanionTaskRaw {
   id: string;
   url: string;
   title: string | null;
-  kind: 'hls' | 'file';
+  kind: 'hls' | 'file' | 'magnet';
   status: 'queued' | 'running' | 'done' | 'failed' | 'canceled';
   progressBytes: number;
+  /** 契约 v1.1 新增（磁力口径；hls/file 的 totalBytes 恒 0） */
+  totalBytes?: number;
+  /** 契约 v1.1 新增：totalBytes 未知时为 null，不伪造百分比 */
+  progressPercent?: number | null;
+  /** 契约 v1.1 新增：磁力运行中的瞬时值，其余 kind 恒 0 */
+  downloadSpeed?: number;
+  numPeers?: number;
   outPath: string | null;
   error: string | null;
   createdAt: number;
@@ -133,6 +135,11 @@ export function mapCompanionTask(
     title: raw.title || raw.url,
     status: raw.status,
     progressBytes: raw.progressBytes || 0,
+    totalBytes: raw.totalBytes || 0,
+    progressPercent:
+      raw.progressPercent === undefined ? null : raw.progressPercent,
+    downloadSpeed: raw.downloadSpeed || 0,
+    numPeers: raw.numPeers || 0,
     outPath: raw.outPath ?? null,
     error: raw.error ?? null,
     createdAt: raw.createdAt,
@@ -203,23 +210,18 @@ export async function companionGetTask(
 }
 
 /**
- * POST /v1/downloads —— 只承接 http/https（契约 v1）。
- * magnet: 在本层直接抛 ENGINE_PENDING，不向伴随服务发无效请求。
+ * POST /v1/downloads —— 契约 v1.1：http/https 直链、HLS 与 magnet:
+ * 同一端点承接。magnet: 强制 kind='magnet'（与 URL 类型冲突时伴随
+ * 服务回 400，本层不预判合法性细节，btih 校验在伴随服务）。
  */
 export async function companionCreateTask(input: {
   url: string;
   title?: string;
   kind?: DownloadKind;
 }): Promise<CompanionTaskRaw> {
-  if (input.url.startsWith('magnet:')) {
-    throw new CompanionError(
-      COMPANION_ENGINE_PENDING,
-      '磁力下载引擎未就绪：伴随服务契约 v1 仅支持 http/https 直链与 HLS，磁力任务已在本站登记，待伴随服务升级后自动补发',
-      501
-    );
-  }
-  const kind =
-    input.kind === 'hls' || input.kind === 'file'
+  const kind = input.url.startsWith('magnet:')
+    ? 'magnet'
+    : input.kind === 'hls' || input.kind === 'file'
       ? input.kind
       : /\.m3u8($|\?)/i.test(input.url)
         ? 'hls'

@@ -15,32 +15,51 @@ interface ApiSearchItem {
   type_name?: string;
 }
 
+/**
+ * /api/search 全源扇出的单源总截止（毫秒）：一个源（含追加页）在
+ * 3 秒内回多少算多少，超时未回的部分直接放弃，不等最慢源堵全场
+ * （perf2 诊断修法 3）。仅 /api/search 路由传入；其他调用方
+ * （单源搜索、AI 推荐、追番联想等）不传，沿用历史 8s×页口径。
+ */
+export const SEARCH_FANOUT_DEADLINE_MS = 3000;
+
 export async function searchFromApi(
   apiSite: ApiSite,
-  query: string
+  query: string,
+  options?: { deadlineMs?: number }
 ): Promise<SearchResult[]> {
+  const deadlineMs = options?.deadlineMs;
+  const startedAt = Date.now();
+  // 单次 fetch 的超时：无总截止时沿用历史 8s；有总截止时取剩余时间，
+  // 使单源总耗时（首页 + 追加页）不超过 deadlineMs。
+  const fetchTimeoutMs = () =>
+    deadlineMs === undefined
+      ? 8000
+      : Math.max(0, deadlineMs - (Date.now() - startedAt));
+
   try {
     const apiBaseUrl = apiSite.api;
     const apiUrl =
       apiBaseUrl + API_CONFIG.search.path + encodeURIComponent(query);
     const apiName = apiSite.name;
 
-    // 添加超时处理
+    // 添加超时处理（计时覆盖到响应体解析完：慢源的 body 迟迟不到齐
+    // 同样算超时，否则截止会被流式响应体绕过）
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 8000);
+    const timeoutId = setTimeout(() => controller.abort(), fetchTimeoutMs());
 
     const response = await fetch(apiUrl, {
       headers: API_CONFIG.search.headers,
       signal: controller.signal,
     });
 
-    clearTimeout(timeoutId);
-
     if (!response.ok) {
+      clearTimeout(timeoutId);
       return [];
     }
 
     const data = await response.json();
+    clearTimeout(timeoutId);
     if (
       !data ||
       !data.list ||
@@ -98,8 +117,9 @@ export async function searchFromApi(
     // 确定需要获取的额外页数
     const pagesToFetch = Math.min(pageCount - 1, MAX_SEARCH_PAGES - 1);
 
-    // 如果有额外页数，获取更多页的结果
-    if (pagesToFetch > 0) {
+    // 如果有额外页数，获取更多页的结果。总截止已耗尽时直接跳过追加
+    // 页、只回首页部分结果（部分结果先回，不等最慢源）。
+    if (pagesToFetch > 0 && fetchTimeoutMs() > 0) {
       const additionalPagePromises = [];
 
       for (let page = 2; page <= pagesToFetch + 1; page++) {
@@ -114,7 +134,7 @@ export async function searchFromApi(
             const pageController = new AbortController();
             const pageTimeoutId = setTimeout(
               () => pageController.abort(),
-              8000
+              fetchTimeoutMs()
             );
 
             const pageResponse = await fetch(pageUrl, {
@@ -122,11 +142,13 @@ export async function searchFromApi(
               signal: pageController.signal,
             });
 
-            clearTimeout(pageTimeoutId);
-
-            if (!pageResponse.ok) return [];
+            if (!pageResponse.ok) {
+              clearTimeout(pageTimeoutId);
+              return [];
+            }
 
             const pageData = await pageResponse.json();
+            clearTimeout(pageTimeoutId);
 
             if (!pageData || !pageData.list || !Array.isArray(pageData.list))
               return [];

@@ -3,8 +3,8 @@
 import { Ban, Download, Plus, RefreshCw } from 'lucide-react';
 import { Suspense, useCallback, useEffect, useState } from 'react';
 
-import { useFeatureFlags } from '@/hooks/useFeatureFlags';
 import type { DownloadTask } from '@/lib/download.types';
+import { useFeatureFlags } from '@/hooks/useFeatureFlags';
 
 import PageLayout from '@/components/PageLayout';
 
@@ -14,7 +14,7 @@ const STATUS_LABEL: Record<DownloadTask['status'], string> = {
   done: '已完成',
   failed: '失败',
   canceled: '已取消',
-  engine_pending: '待磁力引擎',
+  engine_pending: '待补发',
 };
 
 const STATUS_COLOR: Record<DownloadTask['status'], string> = {
@@ -66,10 +66,16 @@ function DownloadsPageClient() {
 
   useEffect(() => {
     fetchTasks();
-    // 有在跑的任务时 5 秒轮询（契约口径：页面轮询站点接口）
+    // 有在跑/待补发的任务时 5 秒轮询（契约口径：页面轮询站点接口；
+    // 待补发任务靠列表轮询触发服务端补发，补发后状态自动翻新）
     const timer = setInterval(() => {
       if (
-        tasks.some((t) => t.status === 'queued' || t.status === 'running')
+        tasks.some(
+          (t) =>
+            t.status === 'queued' ||
+            t.status === 'running' ||
+            t.status === 'engine_pending'
+        )
       ) {
         fetchTasks();
       }
@@ -94,7 +100,7 @@ function DownloadsPageClient() {
       setNewTitle('');
       setSubmitMsg(
         data.status === 'engine_pending'
-          ? '磁力任务已登记：伴随服务磁力引擎就绪后自动补发。'
+          ? '磁力任务已登记：伴随服务连通后自动补发。'
           : '任务已下发到 Mac。'
       );
       fetchTasks();
@@ -210,7 +216,12 @@ function DownloadsPageClient() {
                         ? '磁力'
                         : '直链文件'}
                   </span>
-                  <span>已下载 {formatBytes(task.progressBytes)}</span>
+                  <span>
+                    已下载 {formatBytes(task.progressBytes)}
+                    {task.totalBytes
+                      ? ` / ${formatBytes(task.totalBytes)}`
+                      : ''}
+                  </span>
                   <span>
                     {new Date(task.createdAt).toLocaleString('zh-CN')}
                   </span>
@@ -223,6 +234,18 @@ function DownloadsPageClient() {
                     </button>
                   )}
                 </div>
+                {task.kind === 'magnet' &&
+                  (task.status === 'queued' || task.status === 'running') && (
+                    <p className='mt-1 text-xs text-gray-500'>
+                      {task.progressPercent != null
+                        ? `进度 ${task.progressPercent.toFixed(1)}%`
+                        : '连接中（正在获取种子元数据）…'}
+                      {task.downloadSpeed
+                        ? ` · ${formatBytes(task.downloadSpeed)}/s`
+                        : ''}
+                      {task.numPeers ? ` · ${task.numPeers} 个连接` : ''}
+                    </p>
+                  )}
                 {task.status === 'done' && task.outPath && (
                   <p className='mt-1 text-xs text-gray-400 truncate'>
                     产物：{task.outPath}
@@ -233,7 +256,7 @@ function DownloadsPageClient() {
                 )}
                 {task.status === 'engine_pending' && (
                   <p className='mt-1 text-xs text-amber-600'>
-                    磁力引擎未就绪（伴随服务契约 v1 仅支持直链/HLS），任务已登记，引擎上线后自动补发。
+                    任务已登记，伴随服务可用时自动补发到 Mac 执行。
                   </p>
                 )}
               </li>
