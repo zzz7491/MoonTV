@@ -25,6 +25,7 @@ import {
   ChevronDown,
   ChevronUp,
   FolderOpen,
+  Rss,
   Settings,
   Users,
   Video,
@@ -69,7 +70,7 @@ interface DataSource {
   api: string;
   detail?: string;
   disabled?: boolean;
-  from: 'config' | 'custom';
+  from: 'config' | 'custom' | 'subscription';
 }
 
 // 自定义分类数据类型
@@ -78,7 +79,21 @@ interface CustomCategory {
   type: 'movie' | 'tv';
   query: string;
   disabled?: boolean;
-  from: 'config' | 'custom';
+  from: 'config' | 'custom' | 'subscription';
+}
+
+// 源测活记录（/api/admin/health 返回）
+interface SourceHealthInfo {
+  key: string;
+  status: 'ok' | 'suspect' | 'dead';
+  searchOk: boolean;
+  searchMs: number | null;
+  playOk: boolean | null;
+  playMs: number | null;
+  failRounds: number;
+  lastCheckedAt: number;
+  lastError: string;
+  sampleTitle?: string;
 }
 
 // 可折叠标签组件
@@ -641,6 +656,9 @@ const VideoSourceConfig = ({
   refreshConfig: () => Promise<void>;
 }) => {
   const [sources, setSources] = useState<DataSource[]>([]);
+  const [healthMap, setHealthMap] = useState<Record<string, SourceHealthInfo>>(
+    {}
+  );
   const [showAddForm, setShowAddForm] = useState(false);
   const [orderChanged, setOrderChanged] = useState(false);
   const [newSource, setNewSource] = useState<DataSource>({
@@ -674,6 +692,22 @@ const VideoSourceConfig = ({
       // 进入时重置 orderChanged
       setOrderChanged(false);
     }
+  }, [config]);
+
+  // 拉取测活结果（卡 16），用于健康列展示；失败静默（未启用测活落库时为空）
+  useEffect(() => {
+    fetch('/api/admin/health')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.sources) {
+          const map: Record<string, SourceHealthInfo> = {};
+          (data.sources as SourceHealthInfo[]).forEach((s) => {
+            map[s.key] = s;
+          });
+          setHealthMap(map);
+        }
+      })
+      .catch(() => undefined);
   }, [config]);
 
   // 通用 API 请求
@@ -811,6 +845,51 @@ const VideoSourceConfig = ({
             {!source.disabled ? '启用中' : '已禁用'}
           </span>
         </td>
+        <td className='px-6 py-4 whitespace-nowrap text-sm max-w-[10rem]'>
+          {(() => {
+            const h = healthMap[source.key];
+            if (!h) {
+              return (
+                <span className='text-xs text-gray-400 dark:text-gray-500'>
+                  未检测
+                </span>
+              );
+            }
+            const badge =
+              h.status === 'ok'
+                ? 'bg-green-100 dark:bg-green-900/20 text-green-800 dark:text-green-300'
+                : h.status === 'dead'
+                  ? 'bg-red-100 dark:bg-red-900/20 text-red-800 dark:text-red-300'
+                  : 'bg-yellow-100 dark:bg-yellow-900/20 text-yellow-800 dark:text-yellow-300';
+            const label =
+              h.status === 'ok'
+                ? '正常'
+                : h.status === 'dead'
+                  ? '已判死'
+                  : '存疑';
+            return (
+              <span
+                className='inline-flex flex-col gap-0.5'
+                title={`${h.lastError || '无异常'}\n最近检测：${new Date(h.lastCheckedAt).toLocaleString()}${h.sampleTitle ? `\n样本：${h.sampleTitle}` : ''}`}
+              >
+                <span
+                  className={`px-2 py-0.5 text-xs rounded-full w-fit ${badge}`}
+                >
+                  {label}
+                  {h.status !== 'ok' && h.failRounds > 0
+                    ? ` ×${h.failRounds}`
+                    : ''}
+                </span>
+                <span className='text-[11px] text-gray-400 dark:text-gray-500'>
+                  搜索 {h.searchMs !== null ? `${h.searchMs}ms` : '-'}
+                  {h.playOk !== null
+                    ? ` · 播放 ${h.playOk ? '通' : '失败'}`
+                    : ''}
+                </span>
+              </span>
+            );
+          })()}
+        </td>
         <td className='px-6 py-4 whitespace-nowrap text-right text-sm font-medium space-x-2'>
           <button
             onClick={() => handleToggleEnable(source.key)}
@@ -931,6 +1010,9 @@ const VideoSourceConfig = ({
               <th className='px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider'>
                 状态
               </th>
+              <th className='px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider'>
+                健康（测活）
+              </th>
               <th className='px-6 py-3 text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider'>
                 操作
               </th>
@@ -968,6 +1050,434 @@ const VideoSourceConfig = ({
           </button>
         </div>
       )}
+    </div>
+  );
+};
+
+// 配置订阅 + 测活基建组件（卡 12 / 卡 16）
+interface SubscriptionHistoryItem {
+  id: number;
+  reason: string;
+  createdAt: number;
+  size: number;
+}
+
+const InfraConfig = ({
+  config,
+  role,
+  refreshConfig,
+}: {
+  config: AdminConfig | null;
+  role: 'owner' | 'admin' | null;
+  refreshConfig: () => Promise<void>;
+}) => {
+  const [subUrl, setSubUrl] = useState('');
+  const [subAuto, setSubAuto] = useState(false);
+  const [subStatus, setSubStatus] = useState('');
+  const [preview, setPreview] = useState<string>('');
+  const [history, setHistory] = useState<SubscriptionHistoryItem[]>([]);
+  const [busy, setBusy] = useState(false);
+
+  const [health, setHealth] = useState({
+    sourceTestEnabled: true,
+    autoSkipDeadSources: true,
+    deadThreshold: 2,
+    liveFilterDead: true,
+    cronToken: '',
+  });
+  const [liveSummary, setLiveSummary] = useState<{
+    total: number;
+    dead: number;
+    cnOnly: number;
+    suspect: number;
+  } | null>(null);
+  const [runResult, setRunResult] = useState('');
+
+  useEffect(() => {
+    if (config?.ConfigSubscription) {
+      setSubUrl(config.ConfigSubscription.URL || '');
+      setSubAuto(Boolean(config.ConfigSubscription.AutoUpdate));
+      const last = config.ConfigSubscription.LastCheck
+        ? `${new Date(config.ConfigSubscription.LastCheck).toLocaleString()} `
+        : '';
+      setSubStatus(last + (config.ConfigSubscription.LastStatus || ''));
+    }
+    if (config?.HealthConfig) {
+      setHealth({
+        sourceTestEnabled: config.HealthConfig.SourceTestEnabled,
+        autoSkipDeadSources: config.HealthConfig.AutoSkipDeadSources,
+        deadThreshold: config.HealthConfig.DeadThreshold,
+        liveFilterDead: config.HealthConfig.LiveFilterDead,
+        cronToken: config.HealthConfig.CronToken || '',
+      });
+    }
+  }, [config]);
+
+  const loadHistory = useCallback(async () => {
+    try {
+      const r = await fetch('/api/admin/config-subscription');
+      if (r.ok) {
+        const data = await r.json();
+        setHistory(data.history || []);
+      }
+    } catch {
+      /* 站长专属接口，非站长静默 */
+    }
+  }, []);
+
+  useEffect(() => {
+    if (role === 'owner') loadHistory();
+  }, [role, loadHistory]);
+
+  const loadLiveSummary = useCallback(async () => {
+    try {
+      const r = await fetch('/api/admin/health');
+      if (r.ok) {
+        const data = await r.json();
+        setLiveSummary(data.liveSummary || null);
+      }
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  useEffect(() => {
+    loadLiveSummary();
+  }, [loadLiveSummary]);
+
+  const callSub = async (body: Record<string, any>) => {
+    const r = await fetch('/api/admin/config-subscription', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.details || data.error || `失败: ${r.status}`);
+    return data;
+  };
+
+  const callHealth = async (body: Record<string, any>) => {
+    const r = await fetch('/api/admin/health', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.details || data.error || `失败: ${r.status}`);
+    return data;
+  };
+
+  const wrap = async (fn: () => Promise<void>) => {
+    setBusy(true);
+    try {
+      await fn();
+    } catch (err) {
+      showError(err instanceof Error ? err.message : '操作失败');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePreview = () =>
+    wrap(async () => {
+      const data = await callSub({ action: 'preview', url: subUrl });
+      const s = data.summary;
+      setPreview(
+        `点播源 ${s.sourceCount} 个（${s.sourceNames.join('、')}）` +
+          (s.liveCount !== null ? `；直播源 ${s.liveCount} 个` : '；未提供直播源') +
+          `；分类 ${s.categoryCount} 个`
+      );
+    });
+
+  const handleApply = () =>
+    wrap(async () => {
+      const { isConfirmed } = await Swal.fire({
+        title: '确认应用订阅',
+        text: '应用前会自动备份当前配置，可在下方历史中一键回滚。继续？',
+        icon: 'question',
+        showCancelButton: true,
+        confirmButtonText: '应用',
+        cancelButtonText: '取消',
+      });
+      if (!isConfirmed) return;
+      await callSub({ action: 'apply', url: subUrl });
+      showSuccess('订阅已应用');
+      await refreshConfig();
+      await loadHistory();
+    });
+
+  const handleRestore = (id: number) =>
+    wrap(async () => {
+      const { isConfirmed } = await Swal.fire({
+        title: '确认回滚配置',
+        text: '将恢复到该历史备份（恢复前会自动备份当前配置）。继续？',
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonText: '回滚',
+        cancelButtonText: '取消',
+      });
+      if (!isConfirmed) return;
+      await callSub({ action: 'restore', id });
+      showSuccess('已回滚');
+      await refreshConfig();
+      await loadHistory();
+    });
+
+  const handleRun = (run: 'sources' | 'live' | 'subscription') =>
+    wrap(async () => {
+      setRunResult('执行中…（测活一轮可能需要几十秒）');
+      const r = await fetch('/api/cron/health', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ run }),
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(data.details || data.error || `失败: ${r.status}`);
+      if (run === 'sources' && data.sources) {
+        setRunResult(
+          `点播源测活完成：共 ${data.sources.tested} 个，正常 ${data.sources.ok}、存疑 ${data.sources.suspect}、判死 ${data.sources.dead}`
+        );
+      } else if (run === 'live' && data.live) {
+        setRunResult(
+          `直播探测完成：本轮 ${data.live.probed} 台，通 ${data.live.ok}、失败 ${data.live.failed}${data.live.newlyDead?.length ? `，新判死：${data.live.newlyDead.join('、')}` : ''}`
+        );
+        await loadLiveSummary();
+      } else if (run === 'subscription' && data.subscription) {
+        setRunResult(`订阅自动更新：${data.subscription.message}`);
+        await refreshConfig();
+        await loadHistory();
+      }
+    });
+
+  const inputCls =
+    'px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 w-full';
+  const btnCls =
+    'px-3 py-1.5 text-sm rounded-lg transition-colors disabled:opacity-50';
+
+  return (
+    <div className='space-y-8'>
+      {/* 配置订阅 */}
+      <div className='space-y-3'>
+        <h4 className='text-sm font-medium text-gray-700 dark:text-gray-300'>
+          配置订阅（Base58 / JSON 订阅链接，拉取后合并全站源配置）
+        </h4>
+        {role !== 'owner' ? (
+          <p className='text-sm text-gray-400'>仅站长可查看与操作配置订阅。</p>
+        ) : (
+          <>
+            <input
+              type='text'
+              placeholder='订阅 URL（http/https，禁止内网地址）'
+              value={subUrl}
+              onChange={(e) => setSubUrl(e.target.value)}
+              className={inputCls}
+            />
+            <label className='flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300'>
+              <input
+                type='checkbox'
+                checked={subAuto}
+                onChange={(e) => setSubAuto(e.target.checked)}
+              />
+              自动更新（由外部 cron 定时打 /api/cron/health 时顺带拉取）
+            </label>
+            <div className='flex flex-wrap gap-2'>
+              <button
+                disabled={busy}
+                onClick={() =>
+                  wrap(async () => {
+                    await callSub({
+                      action: 'save',
+                      url: subUrl,
+                      autoUpdate: subAuto,
+                    });
+                    showSuccess('订阅设置已保存');
+                    await refreshConfig();
+                  })
+                }
+                className={`${btnCls} bg-gray-600 hover:bg-gray-700 text-white`}
+              >
+                保存设置
+              </button>
+              <button
+                disabled={busy || !subUrl}
+                onClick={handlePreview}
+                className={`${btnCls} bg-blue-600 hover:bg-blue-700 text-white`}
+              >
+                拉取预览
+              </button>
+              <button
+                disabled={busy || !subUrl}
+                onClick={handleApply}
+                className={`${btnCls} bg-green-600 hover:bg-green-700 text-white`}
+              >
+                拉取并应用
+              </button>
+            </div>
+            {preview && (
+              <p className='text-sm text-gray-600 dark:text-gray-300 bg-gray-50 dark:bg-gray-900 rounded-lg p-3'>
+                预览：{preview}
+              </p>
+            )}
+            {subStatus && (
+              <p className='text-xs text-gray-400'>最近状态：{subStatus}</p>
+            )}
+            {history.length > 0 && (
+              <div className='border border-gray-200 dark:border-gray-700 rounded-lg divide-y divide-gray-200 dark:divide-gray-700 max-h-56 overflow-y-auto'>
+                {history.map((h) => (
+                  <div
+                    key={h.id}
+                    className='flex items-center justify-between px-3 py-2 text-sm'
+                  >
+                    <span className='text-gray-600 dark:text-gray-300'>
+                      {new Date(h.createdAt).toLocaleString()} · {h.reason} ·{' '}
+                      {Math.round(h.size / 1024)} KB
+                    </span>
+                    <button
+                      disabled={busy}
+                      onClick={() => handleRestore(h.id)}
+                      className={`${btnCls} bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300 hover:bg-amber-200`}
+                    >
+                      回滚到此备份
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
+      {/* 测活设置 */}
+      <div className='space-y-3'>
+        <h4 className='text-sm font-medium text-gray-700 dark:text-gray-300'>
+          测活与保鲜（点播源判死自动跳过、直播死台过滤）
+        </h4>
+        <div className='grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm text-gray-600 dark:text-gray-300'>
+          <label className='flex items-center gap-2'>
+            <input
+              type='checkbox'
+              checked={health.sourceTestEnabled}
+              onChange={(e) =>
+                setHealth((p) => ({ ...p, sourceTestEnabled: e.target.checked }))
+              }
+            />
+            点播源测活总开关
+          </label>
+          <label className='flex items-center gap-2'>
+            <input
+              type='checkbox'
+              checked={health.autoSkipDeadSources}
+              onChange={(e) =>
+                setHealth((p) => ({
+                  ...p,
+                  autoSkipDeadSources: e.target.checked,
+                }))
+              }
+            />
+            搜索自动跳过已判死的源
+          </label>
+          <label className='flex items-center gap-2'>
+            <input
+              type='checkbox'
+              checked={health.liveFilterDead}
+              onChange={(e) =>
+                setHealth((p) => ({ ...p, liveFilterDead: e.target.checked }))
+              }
+            />
+            直播清单过滤已判死频道
+          </label>
+          <label className='flex items-center gap-2'>
+            连续判死轮数：
+            <input
+              type='number'
+              min={1}
+              max={10}
+              value={health.deadThreshold}
+              onChange={(e) =>
+                setHealth((p) => ({
+                  ...p,
+                  deadThreshold: Number(e.target.value) || 2,
+                }))
+              }
+              className='w-16 px-2 py-1 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100'
+            />
+          </label>
+        </div>
+        <div className='flex flex-wrap gap-2'>
+          <button
+            disabled={busy}
+            onClick={() =>
+              wrap(async () => {
+                await callHealth({ action: 'save', ...health });
+                showSuccess('测活设置已保存');
+                await refreshConfig();
+              })
+            }
+            className={`${btnCls} bg-gray-600 hover:bg-gray-700 text-white`}
+          >
+            保存测活设置
+          </button>
+          <button
+            disabled={busy}
+            onClick={() => handleRun('sources')}
+            className={`${btnCls} bg-blue-600 hover:bg-blue-700 text-white`}
+          >
+            立即测活（点播源）
+          </button>
+          <button
+            disabled={busy}
+            onClick={() => handleRun('live')}
+            className={`${btnCls} bg-blue-600 hover:bg-blue-700 text-white`}
+          >
+            立即探测（直播一批）
+          </button>
+          <button
+            disabled={busy}
+            onClick={() => handleRun('subscription')}
+            className={`${btnCls} bg-blue-600 hover:bg-blue-700 text-white`}
+          >
+            立即拉取订阅
+          </button>
+        </div>
+        {runResult && (
+          <p className='text-sm text-gray-600 dark:text-gray-300'>{runResult}</p>
+        )}
+        {liveSummary && (
+          <p className='text-xs text-gray-400'>
+            直播健康库：共 {liveSummary.total} 条，已判死 {liveSummary.dead}
+            、只认国内 IP {liveSummary.cnOnly}、存疑 {liveSummary.suspect}
+            （含 2026-12-09 双点实测种子 {77} 条）
+          </p>
+        )}
+        <div className='space-y-2'>
+          <label className='text-sm text-gray-600 dark:text-gray-300'>
+            外部 cron 令牌（GitHub Actions / Mac cron 调用 POST /api/cron/health
+            时用 Authorization: Bearer 携带；为空表示禁用令牌通道）
+          </label>
+          <div className='flex gap-2'>
+            <input
+              type='text'
+              readOnly
+              value={health.cronToken}
+              placeholder='未生成'
+              className={`${inputCls} font-mono text-xs`}
+            />
+            <button
+              disabled={busy}
+              onClick={() =>
+                wrap(async () => {
+                  const data = await callHealth({ action: 'generate-token' });
+                  setHealth((p) => ({ ...p, cronToken: data.token }));
+                  showSuccess('新令牌已生成');
+                })
+              }
+              className={`${btnCls} bg-amber-600 hover:bg-amber-700 text-white whitespace-nowrap`}
+            >
+              生成/重置
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
   );
 };
@@ -1696,6 +2206,7 @@ function AdminPageClient() {
     videoSource: false,
     siteConfig: false,
     categoryConfig: false,
+    infraConfig: false,
   });
 
   // 获取管理员配置
@@ -1866,6 +2377,22 @@ function AdminPageClient() {
               onToggle={() => toggleTab('categoryConfig')}
             >
               <CategoryConfig config={config} refreshConfig={fetchConfig} />
+            </CollapsibleTab>
+
+            {/* 配置订阅与测活标签（卡 12 / 卡 16） */}
+            <CollapsibleTab
+              title='配置订阅与测活'
+              icon={
+                <Rss size={20} className='text-gray-600 dark:text-gray-400' />
+              }
+              isExpanded={expandedTabs.infraConfig}
+              onToggle={() => toggleTab('infraConfig')}
+            >
+              <InfraConfig
+                config={config}
+                role={role}
+                refreshConfig={fetchConfig}
+              />
             </CollapsibleTab>
           </div>
         </div>

@@ -38,3 +38,16 @@ CC BY-NC-SA 4.0 授权的代码，按协议要求在此署名；相关改编部�
 
 仅参考功能与实现思路（如外部播放器的播放器清单），全部按方法重写，
 未复制其代码（其 LICENSE 为 NOASSERTION，未作直抄依据）。
+
+## 配置订阅与测活（基建组，2026-12）
+
+- **配置订阅机制**（`src/lib/subscription.ts`、`src/lib/base58.ts`、
+  `src/app/api/admin/config-subscription/`）：思路来源为官方续作
+  MoonTechLab/LunaTV（CC BY-NC-SA 4.0）README「订阅」节与其
+  config_subscription 路由、refineConfig 合并口径；实现按本仓配置
+  结构（runtime config + D1 AdminConfig）适配重写，Base58 为标准
+  算法自研实现，未直接复制其代码文件。
+- **点播源测活口径**（`src/lib/source-health.ts`）：方法来源为
+  hafrey1/LunaTV-config 的「Actions 定时测活 + 健康报告」流水线
+  思路，以及 SzeMeng76/LunaTV Enhanced 的站内测活页口径；代码为
+  本仓自研实现。

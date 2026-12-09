@@ -56,6 +56,37 @@ export const API_CONFIG = {
   },
 };
 
+/**
+ * 基建配置段默认值补全（卡 12 配置订阅 / 卡 16 测活）。
+ * 旧配置里没有这些段时按定版默认填充：测活开、自动跳过判死源开、
+ * 判死门槛 2 轮、直播死台过滤开、订阅未设置、cron 令牌为空（禁用）。
+ */
+export function ensureInfraDefaults(config: AdminConfig): AdminConfig {
+  if (!config.ConfigSubscription) {
+    config.ConfigSubscription = { URL: '', AutoUpdate: false };
+  }
+  if (!config.HealthConfig) {
+    config.HealthConfig = {
+      SourceTestEnabled: true,
+      AutoSkipDeadSources: true,
+      DeadThreshold: 2,
+      LiveFilterDead: true,
+      CronToken: '',
+    };
+  } else {
+    const h = config.HealthConfig;
+    if (h.SourceTestEnabled === undefined) h.SourceTestEnabled = true;
+    if (h.AutoSkipDeadSources === undefined) h.AutoSkipDeadSources = true;
+    if (!h.DeadThreshold || h.DeadThreshold < 1) h.DeadThreshold = 2;
+    if (h.LiveFilterDead === undefined) h.LiveFilterDead = true;
+    if (h.CronToken === undefined) h.CronToken = '';
+  }
+  if (!config.LiveSourceConfig) {
+    config.LiveSourceConfig = [];
+  }
+  return config;
+}
+
 // 在模块加载时根据环境决定配置来源
 let fileConfig: ConfigFileStruct;
 let cachedConfig: AdminConfig;
@@ -127,9 +158,10 @@ async function initConfig() {
         adminConfig.SourceConfig = Array.from(sourceConfigMap.values());
 
         // 检查现有源是否在 fileConfig.api_site 中，如果不在则标记为 custom
+        // （订阅写入的源保留 from='subscription'）
         const apiSiteKeys = new Set(apiSiteEntries.map(([key]) => key));
         adminConfig.SourceConfig.forEach((source) => {
-          if (!apiSiteKeys.has(source.key)) {
+          if (!apiSiteKeys.has(source.key) && source.from === 'config') {
             source.from = 'custom';
           }
         });
@@ -159,7 +191,10 @@ async function initConfig() {
           customCategories.map((c) => c.query + c.type)
         );
         customCategoriesMap.forEach((category) => {
-          if (!customCategoriesKeys.has(category.query + category.type)) {
+          if (
+            !customCategoriesKeys.has(category.query + category.type) &&
+            category.from === 'config'
+          ) {
             category.from = 'custom';
           }
         });
@@ -240,6 +275,8 @@ async function initConfig() {
         };
       }
 
+      ensureInfraDefaults(adminConfig);
+
       // 写回数据库（更新/创建）
       if (storage && typeof (storage as any).setAdminConfig === 'function') {
         await (storage as any).setAdminConfig(adminConfig);
@@ -288,6 +325,7 @@ async function initConfig() {
           disabled: false,
         })) || [],
     } as AdminConfig;
+    ensureInfraDefaults(cachedConfig);
   }
 }
 
@@ -354,9 +392,10 @@ export async function getConfig(): Promise<AdminConfig> {
     });
 
     // 检查现有源是否在 fileConfig.api_site 中，如果不在则标记为 custom
+    // （订阅写入的源保留 from='subscription'，便于订阅清理逻辑识别）
     const apiSiteKeys = new Set(apiSiteEntries.map(([key]) => key));
     sourceConfigMap.forEach((source) => {
-      if (!apiSiteKeys.has(source.key)) {
+      if (!apiSiteKeys.has(source.key) && source.from === 'config') {
         source.from = 'custom';
       }
     });
@@ -364,15 +403,32 @@ export async function getConfig(): Promise<AdminConfig> {
     // 将 Map 转换回数组
     adminConfig.SourceConfig = Array.from(sourceConfigMap.values());
 
-    // 覆盖 CustomCategories
+    // 合并 CustomCategories（与 initConfig 同口径：文件分类打底，
+    // 库里已有的 custom/subscription 分类保留，不再整表覆盖）
     const customCategories = fileConfig.custom_category || [];
-    adminConfig.CustomCategories = customCategories.map((category) => ({
-      name: category.name,
-      type: category.type,
-      query: category.query,
-      from: 'config',
-      disabled: false,
-    }));
+    const categoryMap = new Map(
+      (adminConfig.CustomCategories || []).map((c) => [c.query + c.type, c])
+    );
+    customCategories.forEach((category) => {
+      categoryMap.set(category.query + category.type, {
+        name: category.name,
+        type: category.type,
+        query: category.query,
+        from: 'config',
+        disabled: false,
+      });
+    });
+    const fileCategoryKeys = new Set(
+      customCategories.map((c) => c.query + c.type)
+    );
+    categoryMap.forEach((category) => {
+      if (!fileCategoryKeys.has(category.query + category.type)) {
+        if (category.from === 'config') category.from = 'custom';
+      }
+    });
+    adminConfig.CustomCategories = Array.from(categoryMap.values());
+
+    ensureInfraDefaults(adminConfig);
 
     const ownerUser = process.env.USERNAME || '';
     // 检查配置中的站长用户是否和 USERNAME 匹配，如果不匹配则降级为普通用户
@@ -503,7 +559,24 @@ export async function getCacheTime(): Promise<number> {
 
 export async function getAvailableApiSites(): Promise<ApiSite[]> {
   const config = await getConfig();
-  return config.SourceConfig.filter((s) => !s.disabled).map((s) => ({
+  let sites = config.SourceConfig.filter((s) => !s.disabled);
+
+  // 卡 16：测活判死的源在聚合搜索/详情时自动跳过（开关默认开）。
+  // 健康数据读取失败绝不影响正常搜索，异常时按未测活处理。
+  const health = config.HealthConfig;
+  if (health?.SourceTestEnabled && health?.AutoSkipDeadSources) {
+    try {
+      const storage = getStorage();
+      if (storage && typeof (storage as any).getSourceHealthMap === 'function') {
+        const map = await (storage as any).getSourceHealthMap();
+        sites = sites.filter((s) => map[s.key]?.status !== 'dead');
+      }
+    } catch (e) {
+      console.error('读取源健康状态失败，按未测活处理:', e);
+    }
+  }
+
+  return sites.map((s) => ({
     key: s.key,
     name: s.name,
     api: s.api,
@@ -531,4 +604,22 @@ export async function getFeatureFlags(): Promise<FeatureFlags> {
     doubanComments: feature?.EnableDoubanComments !== false,
     externalPlayer: feature?.EnableExternalPlayer !== false,
   };
+}
+
+/**
+ * 读取 D1 托管的直播源清单（订阅/后台写入）。返回 null 表示未托管，
+ * 直播模块应回退到 config.json 的 live_sources。
+ */
+export async function getAdminLiveSources(): Promise<LiveSource[] | null> {
+  const storageType = process.env.NEXT_PUBLIC_STORAGE_TYPE || 'localstorage';
+  if (storageType === 'localstorage') return null;
+  try {
+    const config = await getConfig();
+    const entries = (config.LiveSourceConfig || []).filter((s) => !s.disabled);
+    if (entries.length === 0) return null;
+    return entries.map((s) => ({ key: s.key, name: s.name, url: s.url }));
+  } catch (e) {
+    console.error('读取托管直播源失败，回退文件配置:', e);
+    return null;
+  }
 }

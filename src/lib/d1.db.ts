@@ -1,6 +1,11 @@
 /* eslint-disable no-console, @typescript-eslint/no-explicit-any, @typescript-eslint/no-non-null-assertion */
 
 import { AdminConfig } from './admin.types';
+import {
+  AdminConfigHistoryEntry,
+  LiveChannelHealthRecord,
+  SourceHealthRecord,
+} from './health.types';
 import { Favorite, IStorage, PlayRecord, SkipConfig } from './types';
 
 // 搜索历史最大条数
@@ -583,5 +588,249 @@ export class D1Storage implements IStorage {
       console.error('Failed to get all skip configs:', err);
       throw err;
     }
+  }
+
+  // ---------- 基建表（配置历史 / 测活）：懒建表，幂等 ----------
+  private infraTablesReady: Promise<void> | null = null;
+
+  private async ensureInfraTables(): Promise<void> {
+    if (!this.infraTablesReady) {
+      this.infraTablesReady = (async () => {
+        const db = await this.getDatabase();
+        const ddls = [
+          `CREATE TABLE IF NOT EXISTS admin_config_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            config TEXT NOT NULL,
+            reason TEXT NOT NULL DEFAULT '',
+            created_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now'))
+          )`,
+          `CREATE TABLE IF NOT EXISTS source_health (
+            key TEXT PRIMARY KEY,
+            status TEXT NOT NULL,
+            search_ok INTEGER NOT NULL DEFAULT 0,
+            search_ms INTEGER,
+            play_ok INTEGER,
+            play_ms INTEGER,
+            fail_rounds INTEGER NOT NULL DEFAULT 0,
+            last_checked_at INTEGER NOT NULL DEFAULT 0,
+            last_error TEXT NOT NULL DEFAULT '',
+            sample_title TEXT
+          )`,
+          `CREATE TABLE IF NOT EXISTS live_channel_health (
+            url TEXT PRIMARY KEY,
+            name TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL,
+            verified INTEGER NOT NULL DEFAULT 0,
+            fail_rounds INTEGER NOT NULL DEFAULT 0,
+            last_checked_at INTEGER NOT NULL DEFAULT 0,
+            last_error TEXT NOT NULL DEFAULT ''
+          )`,
+          `CREATE TABLE IF NOT EXISTS health_state (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+          )`,
+        ];
+        for (const sql of ddls) {
+          await db.prepare(sql).run();
+        }
+      })();
+    }
+    return this.infraTablesReady;
+  }
+
+  // ---------- 管理员配置历史（订阅覆盖前备份 / 一键回滚） ----------
+  async addAdminConfigHistory(
+    configJson: string,
+    reason: string
+  ): Promise<void> {
+    await this.ensureInfraTables();
+    const db = await this.getDatabase();
+    await db
+      .prepare('INSERT INTO admin_config_history (config, reason) VALUES (?, ?)')
+      .bind(configJson, reason)
+      .run();
+    // 只保留最近 20 份历史，防止表无限增长
+    await db
+      .prepare(
+        'DELETE FROM admin_config_history WHERE id NOT IN (SELECT id FROM admin_config_history ORDER BY id DESC LIMIT 20)'
+      )
+      .run();
+  }
+
+  async listAdminConfigHistory(
+    limit = 20
+  ): Promise<AdminConfigHistoryEntry[]> {
+    await this.ensureInfraTables();
+    const db = await this.getDatabase();
+    const result = await db
+      .prepare(
+        'SELECT id, reason, created_at, length(config) AS size FROM admin_config_history ORDER BY id DESC LIMIT ?'
+      )
+      .bind(limit)
+      .all<any>();
+    return result.results.map((row: any) => ({
+      id: row.id,
+      reason: row.reason,
+      createdAt: row.created_at * 1000,
+      size: row.size,
+    }));
+  }
+
+  async getAdminConfigHistory(id: number): Promise<string | null> {
+    await this.ensureInfraTables();
+    const db = await this.getDatabase();
+    const result = await db
+      .prepare('SELECT config FROM admin_config_history WHERE id = ?')
+      .bind(id)
+      .first<{ config: string }>();
+    return result?.config ?? null;
+  }
+
+  // ---------- 点播源测活 ----------
+  async getAllSourceHealth(): Promise<SourceHealthRecord[]> {
+    await this.ensureInfraTables();
+    const db = await this.getDatabase();
+    const result = await db
+      .prepare('SELECT * FROM source_health')
+      .all<any>();
+    return result.results.map((row: any) => ({
+      key: row.key,
+      status: row.status,
+      searchOk: Boolean(row.search_ok),
+      searchMs: row.search_ms,
+      playOk: row.play_ok === null ? null : Boolean(row.play_ok),
+      playMs: row.play_ms,
+      failRounds: row.fail_rounds,
+      lastCheckedAt: row.last_checked_at,
+      lastError: row.last_error || '',
+      sampleTitle: row.sample_title || undefined,
+    }));
+  }
+
+  async getSourceHealthMap(): Promise<Record<string, SourceHealthRecord>> {
+    const all = await this.getAllSourceHealth();
+    const map: Record<string, SourceHealthRecord> = {};
+    for (const r of all) map[r.key] = r;
+    return map;
+  }
+
+  async setSourceHealth(record: SourceHealthRecord): Promise<void> {
+    await this.ensureInfraTables();
+    const db = await this.getDatabase();
+    await db
+      .prepare(
+        `INSERT OR REPLACE INTO source_health
+         (key, status, search_ok, search_ms, play_ok, play_ms, fail_rounds, last_checked_at, last_error, sample_title)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        record.key,
+        record.status,
+        record.searchOk ? 1 : 0,
+        record.searchMs,
+        record.playOk === null ? null : record.playOk ? 1 : 0,
+        record.playMs,
+        record.failRounds,
+        record.lastCheckedAt,
+        record.lastError || '',
+        record.sampleTitle || null
+      )
+      .run();
+  }
+
+  // ---------- 直播频道测活 ----------
+  async getAllLiveChannelHealth(): Promise<LiveChannelHealthRecord[]> {
+    await this.ensureInfraTables();
+    const db = await this.getDatabase();
+    const result = await db.prepare('SELECT * FROM live_channel_health').all<any>();
+    return result.results.map((row: any) => ({
+      url: row.url,
+      name: row.name || '',
+      status: row.status,
+      verified: Boolean(row.verified),
+      failRounds: row.fail_rounds,
+      lastCheckedAt: row.last_checked_at,
+      lastError: row.last_error || '',
+    }));
+  }
+
+  async getLiveChannelHealthMap(): Promise<
+    Record<string, LiveChannelHealthRecord>
+  > {
+    const all = await this.getAllLiveChannelHealth();
+    const map: Record<string, LiveChannelHealthRecord> = {};
+    for (const r of all) map[r.url] = r;
+    return map;
+  }
+
+  async setLiveChannelHealth(record: LiveChannelHealthRecord): Promise<void> {
+    await this.ensureInfraTables();
+    const db = await this.getDatabase();
+    await db
+      .prepare(
+        `INSERT OR REPLACE INTO live_channel_health
+         (url, name, status, verified, fail_rounds, last_checked_at, last_error)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        record.url,
+        record.name || '',
+        record.status,
+        record.verified ? 1 : 0,
+        record.failRounds,
+        record.lastCheckedAt,
+        record.lastError || ''
+      )
+      .run();
+  }
+
+  /** 批量写入种子数据（双点实测报告）：已存在的行不覆盖（INSERT OR IGNORE） */
+  async seedLiveChannelHealth(
+    records: LiveChannelHealthRecord[]
+  ): Promise<void> {
+    if (records.length === 0) return;
+    await this.ensureInfraTables();
+    const db = await this.getDatabase();
+    const statements = records.map((r) =>
+      db
+        .prepare(
+          `INSERT OR IGNORE INTO live_channel_health
+           (url, name, status, verified, fail_rounds, last_checked_at, last_error)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`
+        )
+        .bind(
+          r.url,
+          r.name || '',
+          r.status,
+          r.verified ? 1 : 0,
+          r.failRounds,
+          r.lastCheckedAt,
+          r.lastError || ''
+        )
+    );
+    // D1 batch 单次条数有限，分片执行
+    for (let i = 0; i < statements.length; i += 50) {
+      await db.batch(statements.slice(i, i + 50));
+    }
+  }
+
+  // ---------- 测活杂项状态（轮转游标、种子标记等） ----------
+  async getHealthState(key: string): Promise<string | null> {
+    await this.ensureInfraTables();
+    const db = await this.getDatabase();
+    const result = await db
+      .prepare('SELECT value FROM health_state WHERE key = ?')
+      .bind(key)
+      .first<{ value: string }>();
+    return result?.value ?? null;
+  }
+
+  async setHealthState(key: string, value: string): Promise<void> {
+    await this.ensureInfraTables();
+    const db = await this.getDatabase();
+    await db
+      .prepare('INSERT OR REPLACE INTO health_state (key, value) VALUES (?, ?)')
+      .bind(key, value)
+      .run();
   }
 }

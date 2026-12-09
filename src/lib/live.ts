@@ -11,8 +11,10 @@
 // - 多源容错：按配置顺序逐个尝试，第一个成功即用；全部失败时若有旧
 //   缓存则返回旧缓存（stale-if-error），绝不返回空列表。
 
+import { getAdminLiveSources, getConfig } from './config';
 import type { LiveSource } from './config';
 import type { EpgNowNext } from './epg';
+import { applyLiveHealth, getLiveHealthMap } from './live-health';
 import runtimeConfig from './runtime';
 
 /** 直播流格式：hls 走 hls.js/原生 HLS，flv 走 mpegts.js（MSE） */
@@ -27,6 +29,12 @@ export interface LiveChannel {
   format: LiveStreamFormat;
   /** m3u 的 tvg-id，二期接 EPG 节目单（公共 EPG 订阅）时按此字段对齐，先预留 */
   tvgId?: string;
+  /**
+   * 测活标注（卡 16）：cn_only = 双点实测只认国内 IP，经本站代拉大概率
+   * 播不了但源本身没死；suspect = 运行时探测连续失败未达判死门槛。
+   * 已判死（dead）的频道在过滤开关开启时不会出现在清单里。
+   */
+  health?: 'cn_only' | 'suspect' | 'dead';
 }
 
 export interface LiveGroup {
@@ -258,7 +266,8 @@ export function mergeLiveGroups(
 }
 
 async function refreshLiveChannels(): Promise<LiveChannelsResult> {
-  const sources = getLiveSources();
+  // 直播源优先级：D1 托管清单（订阅/后台写入）> config.json 文件清单
+  const sources = (await getAdminLiveSources()) ?? getLiveSources();
   const errors: string[] = [];
   const perSource: { source: LiveSource; groups: LiveGroup[] }[] = [];
   for (const source of sources) {
@@ -271,6 +280,25 @@ async function refreshLiveChannels(): Promise<LiveChannelsResult> {
     }
   }
   if (perSource.length > 0) {
+    // 卡 16：合并前按健康表剔除已判死频道的 URL（同名频道在其他源的
+    // 活地址仍可顶上）；cn_only 保留并标注，绝不误杀。健康表不可用
+    // （非 D1 存储）或读取失败时按无健康数据处理，不影响清单可用性。
+    try {
+      const adminConfig = await getConfig();
+      if (adminConfig.HealthConfig?.LiveFilterDead !== false) {
+        const healthMap = await getLiveHealthMap();
+        if (Object.keys(healthMap).length > 0) {
+          for (const entry of perSource) {
+            entry.groups = entry.groups.map((g) => ({
+              name: g.name,
+              channels: applyLiveHealth(g.channels, healthMap, true),
+            }));
+          }
+        }
+      }
+    } catch (e) {
+      console.error('直播健康过滤失败，按未过滤处理:', e);
+    }
     const groups = mergeLiveGroups(perSource);
     const result: LiveChannelsResult = {
       sourceKey: perSource.map((p) => p.source.key).join('+'),

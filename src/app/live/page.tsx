@@ -343,6 +343,22 @@ function LiveClient() {
                             FLV
                           </span>
                         )}
+                        {channel.health === 'cn_only' && (
+                          <span
+                            className='text-[10px] px-1.5 py-px rounded bg-sky-500/15 text-sky-600 dark:text-sky-400 leading-tight'
+                            title='实测只认国内 IP：源本身没死，但经本站代拉大概率播不了'
+                          >
+                            仅国内IP
+                          </span>
+                        )}
+                        {channel.health === 'suspect' && (
+                          <span
+                            className='text-[10px] px-1.5 py-px rounded bg-yellow-500/15 text-yellow-600 dark:text-yellow-500 leading-tight'
+                            title='最近探测连续失败，未达判死门槛，可能不稳定'
+                          >
+                            不稳定
+                          </span>
+                        )}
                       </button>
                     );
                   })}
