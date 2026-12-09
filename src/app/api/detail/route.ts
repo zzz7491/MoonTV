@@ -1,7 +1,9 @@
 import { NextResponse } from 'next/server';
 
+import { sharedCacheHeaders } from '@/lib/cache-headers';
 import { getAvailableApiSites, getCacheTime } from '@/lib/config';
 import { getDetailFromApi } from '@/lib/downstream';
+import { withMemoryCache } from '@/lib/memory-cache';
 
 export const runtime = 'edge';
 
@@ -26,15 +28,17 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: '无效的API来源' }, { status: 400 });
     }
 
-    const result = await getDetailFromApi(apiSite, id);
     const cacheTime = await getCacheTime();
+    // 详情（集数列表等）全站共用同一份数据；函数内内存缓存兜底，
+    // 边缘未命中时同隔离内不重复现拉源站详情
+    const result = await withMemoryCache(
+      `detail:${sourceCode}:${id}`,
+      cacheTime * 1000,
+      () => getDetailFromApi(apiSite, id)
+    );
 
     return NextResponse.json(result, {
-      headers: {
-        'Cache-Control': `public, max-age=${cacheTime}, s-maxage=${cacheTime}`,
-        'CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
-        'Vercel-CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
-      },
+      headers: sharedCacheHeaders(cacheTime),
     });
   } catch (error) {
     return NextResponse.json(

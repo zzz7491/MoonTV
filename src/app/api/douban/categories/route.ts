@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 
+import { sharedCacheHeaders } from '@/lib/cache-headers';
 import { getCacheTime } from '@/lib/config';
+import { withMemoryCache } from '@/lib/memory-cache';
 import { DoubanItem, DoubanResult } from '@/lib/types';
 
 interface DoubanCategoryApiResponse {
@@ -97,9 +99,15 @@ export async function GET(request: Request) {
 
   const target = `https://m.douban.com/rexxar/api/v2/subject/recent_hot/${kind}?start=${pageStart}&limit=${pageLimit}&category=${category}&type=${type}`;
 
+  const cacheTime = await getCacheTime();
+
   try {
-    // 调用豆瓣 API
-    const doubanData = await fetchDoubanData(target);
+    // 调用豆瓣 API（函数内内存缓存兜底：边缘未命中时同隔离内不重复现拉豆瓣）
+    const doubanData = await withMemoryCache(
+      `douban:categories:${target}`,
+      cacheTime * 1000,
+      () => fetchDoubanData(target)
+    );
 
     // 转换数据格式
     const list: DoubanItem[] = doubanData.items.map((item) => ({
@@ -116,13 +124,8 @@ export async function GET(request: Request) {
       list: list,
     };
 
-    const cacheTime = await getCacheTime();
     return NextResponse.json(response, {
-      headers: {
-        'Cache-Control': `public, max-age=${cacheTime}, s-maxage=${cacheTime}`,
-        'CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
-        'Vercel-CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
-      },
+      headers: sharedCacheHeaders(cacheTime),
     });
   } catch (error) {
     return NextResponse.json(

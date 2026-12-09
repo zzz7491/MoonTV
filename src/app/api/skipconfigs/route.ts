@@ -3,6 +3,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { getAuthInfoFromCookie } from '@/lib/auth';
+import { NO_STORE_HEADERS } from '@/lib/cache-headers';
 import { db } from '@/lib/db';
 import { SkipConfig } from '@/lib/types';
 
@@ -22,11 +23,13 @@ export async function GET(request: NextRequest) {
     if (source && id) {
       // 获取单个配置
       const config = await db.getSkipConfig(authInfo.username, source, id);
-      return NextResponse.json(config);
+      // 个人数据：显式禁止任何缓存，绝不进共享边缘缓存（防串号）
+      return NextResponse.json(config, { headers: NO_STORE_HEADERS });
     } else {
       // 获取所有配置
       const configs = await db.getAllSkipConfigs(authInfo.username);
-      return NextResponse.json(configs);
+      // 个人数据：显式禁止任何缓存，绝不进共享边缘缓存（防串号）
+      return NextResponse.json(configs, { headers: NO_STORE_HEADERS });
     }
   } catch (error) {
     console.error('获取跳过片头片尾配置失败:', error);

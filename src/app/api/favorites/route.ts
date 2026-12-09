@@ -3,6 +3,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { getAuthInfoFromCookie } from '@/lib/auth';
+import { NO_STORE_HEADERS } from '@/lib/cache-headers';
 import { db } from '@/lib/db';
 import { Favorite } from '@/lib/types';
 
@@ -36,12 +37,17 @@ export async function GET(request: NextRequest) {
         );
       }
       const fav = await db.getFavorite(authInfo.username, source, id);
-      return NextResponse.json(fav, { status: 200 });
+      // 个人数据：显式禁止任何缓存，绝不进共享边缘缓存（防串号）
+      return NextResponse.json(fav, { status: 200, headers: NO_STORE_HEADERS });
     }
 
     // 查询全部收藏
     const favorites = await db.getAllFavorites(authInfo.username);
-    return NextResponse.json(favorites, { status: 200 });
+    // 个人数据：显式禁止任何缓存，绝不进共享边缘缓存（防串号）
+    return NextResponse.json(favorites, {
+      status: 200,
+      headers: NO_STORE_HEADERS,
+    });
   } catch (err) {
     console.error('获取收藏失败', err);
     return NextResponse.json(

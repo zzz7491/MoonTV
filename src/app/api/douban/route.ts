@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 
+import { sharedCacheHeaders } from '@/lib/cache-headers';
 import { getCacheTime } from '@/lib/config';
+import { withMemoryCache } from '@/lib/memory-cache';
 import { DoubanItem, DoubanResult } from '@/lib/types';
 
 interface DoubanApiResponse {
@@ -90,9 +92,15 @@ export async function GET(request: Request) {
 
   const target = `https://movie.douban.com/j/search_subjects?type=${type}&tag=${tag}&sort=recommend&page_limit=${pageSize}&page_start=${pageStart}`;
 
+  const cacheTime = await getCacheTime();
+
   try {
-    // 调用豆瓣 API
-    const doubanData = await fetchDoubanData(target);
+    // 调用豆瓣 API（函数内内存缓存兜底：边缘未命中时同隔离内不重复现拉豆瓣）
+    const doubanData = await withMemoryCache(
+      `douban:subjects:${target}`,
+      cacheTime * 1000,
+      () => fetchDoubanData(target)
+    );
 
     // 转换数据格式
     const list: DoubanItem[] = doubanData.subjects.map((item) => ({
@@ -109,13 +117,8 @@ export async function GET(request: Request) {
       list: list,
     };
 
-    const cacheTime = await getCacheTime();
     return NextResponse.json(response, {
-      headers: {
-        'Cache-Control': `public, max-age=${cacheTime}, s-maxage=${cacheTime}`,
-        'CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
-        'Vercel-CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
-      },
+      headers: sharedCacheHeaders(cacheTime),
     });
   } catch (error) {
     return NextResponse.json(
@@ -125,82 +128,87 @@ export async function GET(request: Request) {
   }
 }
 
-function handleTop250(pageStart: number) {
+async function handleTop250(pageStart: number) {
   const target = `https://movie.douban.com/top250?start=${pageStart}&filter=`;
+  const cacheTime = await getCacheTime();
 
-  // 直接使用 fetch 获取 HTML 页面
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 10000);
+  try {
+    // 拉取 + 解析整体进函数内内存缓存（Top250 榜单变化极慢）
+    const movies = await withMemoryCache(
+      `douban:top250:${pageStart}`,
+      cacheTime * 1000,
+      async () => {
+        // 直接使用 fetch 获取 HTML 页面
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 10000);
 
-  const fetchOptions = {
-    signal: controller.signal,
-    headers: {
-      'User-Agent':
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36',
-      Referer: 'https://movie.douban.com/',
-      Accept:
-        'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
-    },
-  };
+        const fetchOptions = {
+          signal: controller.signal,
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36',
+            Referer: 'https://movie.douban.com/',
+            Accept:
+              'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
+          },
+        };
 
-  return fetch(target, fetchOptions)
-    .then(async (fetchResponse) => {
-      clearTimeout(timeoutId);
+        try {
+          const fetchResponse = await fetch(target, fetchOptions);
+          if (!fetchResponse.ok) {
+            throw new Error(`HTTP error! Status: ${fetchResponse.status}`);
+          }
 
-      if (!fetchResponse.ok) {
-        throw new Error(`HTTP error! Status: ${fetchResponse.status}`);
+          // 获取 HTML 内容
+          const html = await fetchResponse.text();
+
+          // 通过正则同时捕获影片 id、标题、封面以及评分
+          const moviePattern =
+            /<div class="item">[\s\S]*?<a[^>]+href="https?:\/\/movie\.douban\.com\/subject\/(\d+)\/"[\s\S]*?<img[^>]+alt="([^"]+)"[^>]*src="([^"]+)"[\s\S]*?<span class="rating_num"[^>]*>([^<]*)<\/span>[\s\S]*?<\/div>/g;
+          const list: DoubanItem[] = [];
+          let match;
+
+          while ((match = moviePattern.exec(html)) !== null) {
+            const id = match[1];
+            const title = match[2];
+            const cover = match[3];
+            const rate = match[4] || '';
+
+            // 处理图片 URL，确保使用 HTTPS
+            const processedCover = cover.replace(/^http:/, 'https:');
+
+            list.push({
+              id: id,
+              title: title,
+              poster: processedCover,
+              rate: rate,
+              year: '',
+            });
+          }
+
+          return list;
+        } finally {
+          clearTimeout(timeoutId);
+        }
       }
+    );
 
-      // 获取 HTML 内容
-      const html = await fetchResponse.text();
+    const apiResponse: DoubanResult = {
+      code: 200,
+      message: '获取成功',
+      list: movies,
+    };
 
-      // 通过正则同时捕获影片 id、标题、封面以及评分
-      const moviePattern =
-        /<div class="item">[\s\S]*?<a[^>]+href="https?:\/\/movie\.douban\.com\/subject\/(\d+)\/"[\s\S]*?<img[^>]+alt="([^"]+)"[^>]*src="([^"]+)"[\s\S]*?<span class="rating_num"[^>]*>([^<]*)<\/span>[\s\S]*?<\/div>/g;
-      const movies: DoubanItem[] = [];
-      let match;
-
-      while ((match = moviePattern.exec(html)) !== null) {
-        const id = match[1];
-        const title = match[2];
-        const cover = match[3];
-        const rate = match[4] || '';
-
-        // 处理图片 URL，确保使用 HTTPS
-        const processedCover = cover.replace(/^http:/, 'https:');
-
-        movies.push({
-          id: id,
-          title: title,
-          poster: processedCover,
-          rate: rate,
-          year: '',
-        });
-      }
-
-      const apiResponse: DoubanResult = {
-        code: 200,
-        message: '获取成功',
-        list: movies,
-      };
-
-      const cacheTime = await getCacheTime();
-      return NextResponse.json(apiResponse, {
-        headers: {
-          'Cache-Control': `public, max-age=${cacheTime}, s-maxage=${cacheTime}`,
-          'CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
-          'Vercel-CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
-        },
-      });
-    })
-    .catch((error) => {
-      clearTimeout(timeoutId);
-      return NextResponse.json(
-        {
-          error: '获取豆瓣 Top250 数据失败',
-          details: (error as Error).message,
-        },
-        { status: 500 }
-      );
+    return NextResponse.json(apiResponse, {
+      headers: sharedCacheHeaders(cacheTime),
     });
+  } catch (error) {
+    return NextResponse.json(
+      {
+        error: '获取豆瓣 Top250 数据失败',
+        details: (error as Error).message,
+      },
+      { status: 500 }
+    );
+  }
 }

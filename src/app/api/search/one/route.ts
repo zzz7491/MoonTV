@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 
+import { sharedCacheHeaders } from '@/lib/cache-headers';
 import { getCacheTime, getConfig } from '@/lib/config';
 import { searchFromApi } from '@/lib/downstream';
 import { yellowWords } from '@/lib/yellow';
@@ -17,11 +18,7 @@ export async function GET(request: Request) {
     return NextResponse.json(
       { result: null, error: '缺少必要参数: q 或 resourceId' },
       {
-        headers: {
-          'Cache-Control': `public, max-age=${cacheTime}, s-maxage=${cacheTime}`,
-          'CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
-          'Vercel-CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
-        },
+        headers: sharedCacheHeaders(cacheTime),
       }
     );
   }
@@ -64,11 +61,7 @@ export async function GET(request: Request) {
       return NextResponse.json(
         { results: result },
         {
-          headers: {
-            'Cache-Control': `public, max-age=${cacheTime}, s-maxage=${cacheTime}`,
-            'CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
-            'Vercel-CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
-          },
+          headers: sharedCacheHeaders(cacheTime),
         }
       );
     }

@@ -3,6 +3,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { getAuthInfoFromCookie } from '@/lib/auth';
+import { NO_STORE_HEADERS } from '@/lib/cache-headers';
 import { db } from '@/lib/db';
 import { PlayRecord } from '@/lib/types';
 
@@ -17,7 +18,11 @@ export async function GET(request: NextRequest) {
     }
 
     const records = await db.getAllPlayRecords(authInfo.username);
-    return NextResponse.json(records, { status: 200 });
+    // 个人数据：显式禁止任何缓存，绝不进共享边缘缓存（防串号）
+    return NextResponse.json(records, {
+      status: 200,
+      headers: NO_STORE_HEADERS,
+    });
   } catch (err) {
     console.error('获取播放记录失败', err);
     return NextResponse.json(
