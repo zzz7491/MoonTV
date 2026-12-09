@@ -1,0 +1,57 @@
+# MoonTV 测活外部定时器（主方案：GitHub Actions）
+#
+# 落位：提交到 zzz7491/MoonTV 仓库的 .github/workflows/health-cron.yml
+# 作用：定时 POST https://tv.zoximu.com/api/cron/health（run=all）：
+#        点播源测活一轮 + 直播轮转一批（120 台）+ 订阅自动更新（若管理端已开）
+# 鉴权：Authorization: Bearer <CronToken>，令牌存 GitHub Secrets，
+#        名字固定为 MOONTV_CRON_TOKEN（在管理端「配置订阅与测活」生成）
+# 频率：每 30 分钟一轮。点播源判死门槛 = 连续 2 轮（约 1 小时可判死）；
+#        直播 1500+ 台按 120 台/轮轮转，约 6.5 小时全覆盖一遍。
+# 成本：MoonTV 是公开仓，Actions 分钟免费。
+
+name: moontv-health-cron
+
+on:
+  schedule:
+    # 每 30 分钟（UTC，Actions 偶有数分钟延迟，不影响判死口径）
+    - cron: '*/30 * * * *'
+  workflow_dispatch: {} # 手动测试入口：Actions 页点 Run workflow
+
+concurrency:
+  group: moontv-health-cron
+  cancel-in-progress: false # 上一轮没跑完不叠开新轮
+
+jobs:
+  call-health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: POST /api/cron/health (run=all)
+        env:
+          CRON_TOKEN: ${{ secrets.MOONTV_CRON_TOKEN }}
+        run: |
+          set -u
+          if [ -z "${CRON_TOKEN:-}" ]; then
+            echo "::error::Secret MOONTV_CRON_TOKEN 未设置，先在仓库 Settings → Secrets and variables → Actions 里添加"
+            exit 1
+          fi
+          attempt=1
+          while [ $attempt -le 3 ]; do
+            echo "--- attempt $attempt ---"
+            # 单轮最长 280 秒（源测活一轮实测远低于此，留足余量）
+            if curl -sS -f -X POST 'https://tv.zoximu.com/api/cron/health' \
+                 -H "Authorization: Bearer ${CRON_TOKEN}" \
+                 -H 'Content-Type: application/json' \
+                 --data '{"run":"all"}' \
+                 --max-time 280 \
+                 -o /tmp/health-result.json; then
+              echo "OK:"
+              head -c 2000 /tmp/health-result.json; echo
+              exit 0
+            fi
+            echo "attempt $attempt failed, retry in 30s"
+            sleep 30
+            attempt=$((attempt+1))
+          done
+          echo "::error::/api/cron/health 连续 3 次调用失败"
+          exit 1
