@@ -4,6 +4,19 @@ import { rewritePlaylist } from '@/lib/live';
 
 export const runtime = 'edge';
 
+// 直播播放列表短缓存（函数内存，单个 isolate 内有效）：同一频道被
+// 反复打开、多人同时看、或播放器周期轮询列表时，避免每次都回源拉取，
+// 压起播与换台的等待。TTL 取 4 秒，理由：直播分片时长多在 2–10 秒，
+// 4 秒最多让列表慢半个到一个分片的更新，而分片在源站的保留时长远超
+// 4 秒，不会引到已下线的分片；同时回源列表请求被压到每频道每 4 秒
+// 至多一次。只缓存改写后的播放列表文本；分片/密钥与 FLV 流不走此缓存。
+const PLAYLIST_CACHE_TTL_MS = 4000;
+const PLAYLIST_CACHE_MAX_ENTRIES = 300;
+const playlistCache = new Map<
+  string,
+  { expiresAt: number; body: string }
+>();
+
 // 直播流中转代理：本站是 HTTPS，订阅里大量频道流是 http:// 的 m3u8，
 // 浏览器会以混合内容拦截、且不少源站不给跨域头。统一经本站转发：
 // 播放列表内的分片/子列表地址逐条改写回本代理，形成完整代理链。
@@ -24,6 +37,22 @@ export async function GET(request: Request) {
   }
   if (targetUrl.protocol !== 'http:' && targetUrl.protocol !== 'https:') {
     return NextResponse.json({ error: '只允许 http/https 流' }, { status: 400 });
+  }
+
+  // 播放列表短缓存命中时直接返回，不回源（仅 .m3u8 目标才可能是列表；
+  // 分片/FLV 的判定仍以下方实际上游响应为准，缓存里只存过列表文本）
+  if (targetUrl.pathname.endsWith('.m3u8')) {
+    const hit = playlistCache.get(targetUrl.toString());
+    if (hit && hit.expiresAt > Date.now()) {
+      return new Response(hit.body, {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/vnd.apple.mpegurl',
+          'Cache-Control': 'public, max-age=4',
+          'X-Playlist-Cache': 'hit',
+        },
+      });
+    }
   }
 
   const controller = new AbortController();
@@ -64,12 +93,23 @@ export async function GET(request: Request) {
       }
       // 子列表/分片地址以最终响应 URL（跟随重定向后）为基准解析
       const rewritten = rewritePlaylist(text, upstream.url || target);
+      // 写入短缓存（容量上限内简单淘汰最旧一条）；子列表同样适用，
+      // 键是各自的请求 URL，互不影响
+      if (playlistCache.size >= PLAYLIST_CACHE_MAX_ENTRIES) {
+        const oldest = playlistCache.keys().next().value;
+        if (oldest) playlistCache.delete(oldest);
+      }
+      playlistCache.set(targetUrl.toString(), {
+        expiresAt: Date.now() + PLAYLIST_CACHE_TTL_MS,
+        body: rewritten,
+      });
       return new Response(rewritten, {
         status: 200,
         headers: {
           'Content-Type': 'application/vnd.apple.mpegurl',
-          // 直播播放列表必须实时拉取，不缓存
-          'Cache-Control': 'no-cache',
+          // 秒级短缓存：客户端/中间层 4 秒内可复用，与上方内存缓存同口径
+          'Cache-Control': 'public, max-age=4',
+          'X-Playlist-Cache': 'miss',
         },
       });
     }
