@@ -326,3 +326,5 @@ MoonTV 支持标准的苹果 CMS V10 API 格式。
 - [ArtPlayer](https://github.com/zhw2590582/ArtPlayer) — 提供强大的网页视频播放器。
 - [HLS.js](https://github.com/video-dev/hls.js) — 实现 HLS 流媒体在浏览器中的播放支持。
 - 感谢所有提供免费影视接口的站点。
+
+> 部署说明：生产环境由 Cloudflare Pages 随 GitHub main 分支新提交自动构建；发版请走新提交触发全新构建，不要使用「重试部署」。
