@@ -37,6 +37,18 @@ export interface AdminConfig {
     /** Anime4K 超分默认关，显式置 true 才开（PLAN 卡 9 定版） */
     EnableAnime4K?: boolean;
     EnableWebTV?: boolean;
+    /** 第 2 批：TVBox 订阅输出（卡 18） */
+    EnableTvBox?: boolean;
+    /** 第 2 批：播放页外挂字幕（卡 4，本地文件/URL 挂载） */
+    EnableExternalSubtitle?: boolean;
+    /** 第 2 批：新番日历 + 我的追番（卡 3） */
+    EnableBangumiFollow?: boolean;
+    /** 第 2 批：AI 推荐（卡 7；无 Key 时只有规则推荐） */
+    EnableAiRecommend?: boolean;
+    /** 第 2 批：YouTube 板块（卡 2；需 YOUTUBE_API_KEY 环境变量） */
+    EnableYouTube?: boolean;
+    /** 第 2 批：Bilibili 板块（卡 2；公开接口，无需登录） */
+    EnableBilibili?: boolean;
   };
   CustomCategories: {
     name?: string;

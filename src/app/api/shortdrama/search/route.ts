@@ -1,9 +1,11 @@
 import { NextResponse } from 'next/server';
 
-import { sharedCacheHeaders } from '@/lib/cache-headers';
 import { getCacheTime, getFeatureFlags } from '@/lib/config';
-import { withMemoryCache } from '@/lib/memory-cache';
-import { searchShortDramas } from '@/lib/shortdrama.server';
+import {
+  searchShortDramas,
+  shortDramaCacheHeaders,
+  withShortDramaCache,
+} from '@/lib/shortdrama.server';
 
 export const runtime = 'edge';
 
@@ -22,15 +24,18 @@ export async function GET(request: Request) {
 
   try {
     const cacheTime = await getCacheTime();
-    const list = await withMemoryCache(
+    // 与分类/列表接口同口径：空结果只进 60 秒短缓存，避免上游全失败
+    // 时的空搜索结果被长缓存；非空维持原长缓存口径。
+    const list = await withShortDramaCache(
       `shortdrama:search:${query}`,
       cacheTime * 1000,
-      () => searchShortDramas(query)
+      () => searchShortDramas(query),
+      (l) => l.length === 0
     );
 
     return NextResponse.json(
       { list },
-      { headers: sharedCacheHeaders(cacheTime) }
+      { headers: shortDramaCacheHeaders(cacheTime, list.length === 0) }
     );
   } catch (error) {
     return NextResponse.json(

@@ -16,6 +16,7 @@ import {
 import { getDoubanCategories } from '@/lib/douban.client';
 import { DoubanItem } from '@/lib/types';
 
+import AIRecommend from '@/components/AIRecommend';
 import CapsuleSwitch from '@/components/CapsuleSwitch';
 import ContinueWatching from '@/components/ContinueWatching';
 import PageLayout from '@/components/PageLayout';
@@ -212,6 +213,9 @@ function HomeClient() {
             <>
               {/* 继续观看 */}
               <ContinueWatching />
+
+              {/* 为你推荐（卡 7，无历史/关闭时组件自动不渲染） */}
+              <AIRecommend />
 
               {/* 热门电影 */}
               <section className='mb-8'>

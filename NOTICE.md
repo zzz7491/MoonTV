@@ -74,3 +74,35 @@ CC BY-NC-SA 4.0 授权的代码，按协议要求在此署名；相关改编部�
   hafrey1/LunaTV-config 的「Actions 定时测活 + 健康报告」流水线
   思路，以及 SzeMeng76/LunaTV Enhanced 的站内测活页口径；代码为
   本仓自研实现。
+
+## 第 2 批站点功能（2026-12）
+
+- **新番日历**（`src/lib/bangumi.ts`、`src/app/api/bangumi/calendar/`）：
+  代理 Bangumi 公开 calendar 接口的做法借鉴官方 LunaTV
+  （MoonTechLab/LunaTV，CC BY-NC-SA 4.0）的 calendar 代理口径
+  （服务端拉取 + 缓存），归一化与缓存实现按本站结构重写。
+- **我的追番**（`src/lib/bangumi.ts`、`src/app/api/follows/`、
+  `src/app/api/cron/follows/`、D1 表 `bangumi_follows`）：数据模型
+  借鉴 MoonTVPlus 的「订阅一部番 + 定时检查新集」思路（其 LICENSE
+  为 NOASSERTION，只学方法），代码全部重写，未复制其实现。
+- **外挂字幕**（`src/lib/subtitle.ts`、`src/components/play/SubtitleMenu.tsx`、
+  `src/app/api/subtitle-proxy/`）：浏览器端 SRT/ASS/SSA → WebVTT
+  转换 + Blob URL 挂载的方法参考 MoonTVPlus 的 subtitle-converter
+  思路（只学方法），转换器代码自研重写；JASSUB 位图/特效渲染层
+  未引入，ASS 只做文本转轨。
+- **AI 推荐**（`src/lib/ai-recommend.ts`、`src/app/api/ai-recommend/`）：
+  「影片上下文（标题/年份/类型）注入 + 模型重排」的接口形态借鉴
+  LunaTV Enhanced（SzeMeng76/LunaTV，CC BY-NC-SA 4.0）的
+  ai-recommend；规则推荐与重排逻辑按本站数据（收藏/播放记录 +
+  CMS 源）重写，模型端点改为自家 AI 网关，Tavily 联网部分未引入。
+- **Bilibili 板块**（`src/lib/bilibili.ts`）：WBI 签名是 Bilibili
+  公开接口的签名算法（nav 取 key + 固定置换表 + MD5），实现思路
+  与 LunaTV Enhanced 的 bilibili-wbi.ts 一致（CC BY-NC-SA 4.0），
+  代码自研（含纯 TS MD5 实现）；只用公开接口，播放走官方 embed。
+- **YouTube 板块**（`src/lib/youtube.ts`）：YouTube Data API v3
+  官方接口直连，播放走 youtube-nocookie 官方 embed，无第三方
+  代码来源。
+- **TVBox 订阅输出**（`src/lib/tvbox.ts`、`src/app/api/tvbox/`）：
+  输出层按施工图方法重写（参考 LunaTV Enhanced 的 TVBOX 集成
+  文档口径与 MoonTVPlus 的订阅形态，只学方法）；不含任何
+  spider/JAR 配置，不执行外部代码。

@@ -11,6 +11,13 @@ export interface FeatureFlagsState {
   /** Anime4K 超分默认关（与服务端同口径，拿到真实开关前也不渲染） */
   anime4k: boolean;
   webtv: boolean;
+  /** 第 2 批 */
+  tvBox: boolean;
+  externalSubtitle: boolean;
+  bangumiFollow: boolean;
+  aiRecommend: boolean;
+  youTube: boolean;
+  bilibili: boolean;
   /** 是否已从 /api/server-config 拿到真实开关（拿到前按默认全开渲染） */
   loaded: boolean;
 }
@@ -23,6 +30,12 @@ const DEFAULT_FLAGS: FeatureFlagsState = {
   acgSearch: true,
   anime4k: false,
   webtv: true,
+  tvBox: true,
+  externalSubtitle: true,
+  bangumiFollow: true,
+  aiRecommend: true,
+  youTube: true,
+  bilibili: true,
   loaded: false,
 };
 
@@ -43,6 +56,12 @@ function fetchFeatureFlags(): Promise<FeatureFlagsState> {
           acgSearch: features.acgSearch !== false,
           anime4k: features.anime4k === true,
           webtv: features.webtv !== false,
+          tvBox: features.tvBox !== false,
+          externalSubtitle: features.externalSubtitle !== false,
+          bangumiFollow: features.bangumiFollow !== false,
+          aiRecommend: features.aiRecommend !== false,
+          youTube: features.youTube !== false,
+          bilibili: features.bilibili !== false,
           loaded: true,
         } as FeatureFlagsState;
       })
@@ -51,7 +70,7 @@ function fetchFeatureFlags(): Promise<FeatureFlagsState> {
   return inflight;
 }
 
-/** 读取站长功能开关（短剧/短评/外部播放器），失败时按全开处理不阻塞页面 */
+/** 读取站长功能开关，失败时按全开处理不阻塞页面 */
 export function useFeatureFlags(): FeatureFlagsState {
   const [flags, setFlags] = useState<FeatureFlagsState>(DEFAULT_FLAGS);
 

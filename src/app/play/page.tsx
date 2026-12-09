@@ -30,6 +30,7 @@ import Anime4KToggle from '@/components/play/Anime4KToggle';
 import CommentSection from '@/components/play/CommentSection';
 import DownloadMenu from '@/components/play/DownloadMenu';
 import ExternalPlayerMenu from '@/components/play/ExternalPlayerMenu';
+import SubtitleMenu from '@/components/play/SubtitleMenu';
 import TmdbEnhance from '@/components/TmdbEnhance';
 
 // 扩展 HTMLVideoElement 类型以支持 hls 属性
@@ -1506,6 +1507,12 @@ function PlayPageClient() {
                       null
                     }
                   />
+                </div>
+              )}
+              {/* 外挂字幕（卡 4）：本地文件/URL 挂载，转轨在浏览器端 */}
+              {features.externalSubtitle && videoUrl && (
+                <div className='mb-4 flex-shrink-0'>
+                  <SubtitleMenu artPlayerRef={artPlayerRef} />
                 </div>
               )}
               {/* 剧情简介 */}

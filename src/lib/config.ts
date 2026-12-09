@@ -598,11 +598,18 @@ export interface FeatureFlags {
   anime4k: boolean;
   /** 第 3 批：WebTV 网页电视分组（卡 19） */
   webtv: boolean;
+  /** 第 2 批（卡 18/4/3/7/2） */
+  tvBox: boolean;
+  externalSubtitle: boolean;
+  bangumiFollow: boolean;
+  aiRecommend: boolean;
+  youTube: boolean;
+  bilibili: boolean;
 }
 
 /**
  * 读取功能开关。AdminConfig.FeatureConfig 为可选段：
- * 未配置（undefined）时三项功能默认开启，显式置 false 才关闭。
+ * 未配置（undefined）时功能默认开启，显式置 false 才关闭。
  */
 export async function getFeatureFlags(): Promise<FeatureFlags> {
   const config = await getConfig();
@@ -616,6 +623,12 @@ export async function getFeatureFlags(): Promise<FeatureFlags> {
     // 超分默认关：只有站长显式置 true 才下发开启（iPad 性能未实测，PLAN 定版）
     anime4k: feature?.EnableAnime4K === true,
     webtv: feature?.EnableWebTV !== false,
+    tvBox: feature?.EnableTvBox !== false,
+    externalSubtitle: feature?.EnableExternalSubtitle !== false,
+    bangumiFollow: feature?.EnableBangumiFollow !== false,
+    aiRecommend: feature?.EnableAiRecommend !== false,
+    youTube: feature?.EnableYouTube !== false,
+    bilibili: feature?.EnableBilibili !== false,
   };
 }
 

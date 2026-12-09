@@ -2,7 +2,7 @@
 
 'use client';
 
-import { Clapperboard, Clover, Download, Film, Home, Magnet, Menu, Radio, Search, Star, Tv } from 'lucide-react';
+import { CalendarDays, Clapperboard, Clover, Download, Film, Home, Magnet, Menu, MonitorPlay, Radio, Search, Star, Tv } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 
@@ -305,6 +305,63 @@ const Sidebar = ({ onToggle, activePath = '/' }: SidebarProps) => {
                   {!isCollapsed && (
                     <span className='whitespace-nowrap transition-opacity duration-200 opacity-100'>
                       下载中心
+                    </span>
+                  )}
+                </Link>
+              )}
+              {features.bangumiFollow && (
+                <Link
+                  href='/bangumi'
+                  onClick={() => setActive('/bangumi')}
+                  data-active={active === '/bangumi'}
+                  className={`group flex items-center rounded-lg px-2 py-2 pl-4 text-gray-700 hover:bg-gray-100/30 hover:text-green-600 data-[active=true]:bg-green-500/20 data-[active=true]:text-green-700 font-medium transition-colors duration-200 min-h-[40px] dark:text-gray-300 dark:hover:text-green-400 dark:data-[active=true]:bg-green-500/10 dark:data-[active=true]:text-green-400 ${
+                    isCollapsed ? 'w-full max-w-none mx-0' : 'mx-0'
+                  } gap-3 justify-start`}
+                >
+                  <div className='w-4 h-4 flex items-center justify-center'>
+                    <CalendarDays className='h-4 w-4 text-gray-500 group-hover:text-green-600 data-[active=true]:text-green-700 dark:text-gray-400 dark:group-hover:text-green-400 dark:data-[active=true]:text-green-400' />
+                  </div>
+                  {!isCollapsed && (
+                    <span className='whitespace-nowrap transition-opacity duration-200 opacity-100'>
+                      追番
+                    </span>
+                  )}
+                </Link>
+              )}
+              {(features.bilibili || features.youTube) && (
+                <Link
+                  href='/platforms'
+                  onClick={() => setActive('/platforms')}
+                  data-active={active === '/platforms'}
+                  className={`group flex items-center rounded-lg px-2 py-2 pl-4 text-gray-700 hover:bg-gray-100/30 hover:text-green-600 data-[active=true]:bg-green-500/20 data-[active=true]:text-green-700 font-medium transition-colors duration-200 min-h-[40px] dark:text-gray-300 dark:hover:text-green-400 dark:data-[active=true]:bg-green-500/10 dark:data-[active=true]:text-green-400 ${
+                    isCollapsed ? 'w-full max-w-none mx-0' : 'mx-0'
+                  } gap-3 justify-start`}
+                >
+                  <div className='w-4 h-4 flex items-center justify-center'>
+                    <MonitorPlay className='h-4 w-4 text-gray-500 group-hover:text-green-600 data-[active=true]:text-green-700 dark:text-gray-400 dark:group-hover:text-green-400 dark:data-[active=true]:text-green-400' />
+                  </div>
+                  {!isCollapsed && (
+                    <span className='whitespace-nowrap transition-opacity duration-200 opacity-100'>
+                      视频平台
+                    </span>
+                  )}
+                </Link>
+              )}
+              {features.tvBox && (
+                <Link
+                  href='/tvbox'
+                  onClick={() => setActive('/tvbox')}
+                  data-active={active === '/tvbox'}
+                  className={`group flex items-center rounded-lg px-2 py-2 pl-4 text-gray-700 hover:bg-gray-100/30 hover:text-green-600 data-[active=true]:bg-green-500/20 data-[active=true]:text-green-700 font-medium transition-colors duration-200 min-h-[40px] dark:text-gray-300 dark:hover:text-green-400 dark:data-[active=true]:bg-green-500/10 dark:data-[active=true]:text-green-400 ${
+                    isCollapsed ? 'w-full max-w-none mx-0' : 'mx-0'
+                  } gap-3 justify-start`}
+                >
+                  <div className='w-4 h-4 flex items-center justify-center'>
+                    <Tv className='h-4 w-4 text-gray-500 group-hover:text-green-600 data-[active=true]:text-green-700 dark:text-gray-400 dark:group-hover:text-green-400 dark:data-[active=true]:text-green-400' />
+                  </div>
+                  {!isCollapsed && (
+                    <span className='whitespace-nowrap transition-opacity duration-200 opacity-100'>
+                      TVBox
                     </span>
                   )}
                 </Link>

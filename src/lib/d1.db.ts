@@ -7,7 +7,7 @@ import {
   LiveChannelHealthRecord,
   SourceHealthRecord,
 } from './health.types';
-import { Favorite, IStorage, PlayRecord, SkipConfig } from './types';
+import { BangumiFollow, Favorite, IStorage, PlayRecord, SkipConfig } from './types';
 
 // 搜索历史最大条数
 const SEARCH_HISTORY_LIMIT = 20;
@@ -336,6 +336,7 @@ export class D1Storage implements IStorage {
 
   async deleteUser(userName: string): Promise<void> {
     try {
+      await this.ensureBatch2Tables();
       const db = await this.getDatabase();
       const statements = [
         db.prepare('DELETE FROM users WHERE username = ?').bind(userName),
@@ -348,6 +349,12 @@ export class D1Storage implements IStorage {
           .bind(userName),
         db
           .prepare('DELETE FROM skip_configs WHERE username = ?')
+          .bind(userName),
+        db
+          .prepare('DELETE FROM user_tvbox_tokens WHERE username = ?')
+          .bind(userName),
+        db
+          .prepare('DELETE FROM bangumi_follows WHERE username = ?')
           .bind(userName),
       ];
 
@@ -949,5 +956,175 @@ export class D1Storage implements IStorage {
       .prepare('INSERT OR REPLACE INTO health_state (key, value) VALUES (?, ?)')
       .bind(key, value)
       .run();
+  }
+
+  // ---------- 第 2 批用户级表（TVBox 令牌 / 追番）：懒建表，幂等 ----------
+  private batch2TablesReady: Promise<void> | null = null;
+
+  private async ensureBatch2Tables(): Promise<void> {
+    if (!this.batch2TablesReady) {
+      this.batch2TablesReady = (async () => {
+        const db = await this.getDatabase();
+        const ddls = [
+          `CREATE TABLE IF NOT EXISTS user_tvbox_tokens (
+            username TEXT PRIMARY KEY,
+            token TEXT NOT NULL,
+            updated_at INTEGER NOT NULL DEFAULT 0
+          )`,
+          `CREATE UNIQUE INDEX IF NOT EXISTS idx_tvbox_token ON user_tvbox_tokens(token)`,
+          `CREATE TABLE IF NOT EXISTS bangumi_follows (
+            username TEXT NOT NULL,
+            bangumi_id INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            cover TEXT NOT NULL DEFAULT '',
+            watched_episodes INTEGER NOT NULL DEFAULT 0,
+            source_episodes INTEGER NOT NULL DEFAULT 0,
+            source_key TEXT NOT NULL DEFAULT '',
+            source_id TEXT NOT NULL DEFAULT '',
+            updated_at INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (username, bangumi_id)
+          )`,
+        ];
+        for (const sql of ddls) {
+          await db.prepare(sql).run();
+        }
+      })();
+    }
+    return this.batch2TablesReady;
+  }
+
+  // ---------- TVBox 订阅令牌（卡 18，每用户一个，可重新生成即吊销） ----------
+  async getTvBoxToken(userName: string): Promise<string | null> {
+    await this.ensureBatch2Tables();
+    const db = await this.getDatabase();
+    const result = await db
+      .prepare('SELECT token FROM user_tvbox_tokens WHERE username = ?')
+      .bind(userName)
+      .first<{ token: string }>();
+    return result?.token ?? null;
+  }
+
+  async setTvBoxToken(userName: string, token: string): Promise<void> {
+    await this.ensureBatch2Tables();
+    const db = await this.getDatabase();
+    await db
+      .prepare(
+        'INSERT OR REPLACE INTO user_tvbox_tokens (username, token, updated_at) VALUES (?, ?, ?)'
+      )
+      .bind(userName, token, Date.now())
+      .run();
+  }
+
+  async deleteTvBoxToken(userName: string): Promise<void> {
+    await this.ensureBatch2Tables();
+    const db = await this.getDatabase();
+    await db
+      .prepare('DELETE FROM user_tvbox_tokens WHERE username = ?')
+      .bind(userName)
+      .run();
+  }
+
+  async getUserByTvBoxToken(token: string): Promise<string | null> {
+    await this.ensureBatch2Tables();
+    const db = await this.getDatabase();
+    const result = await db
+      .prepare('SELECT username FROM user_tvbox_tokens WHERE token = ?')
+      .bind(token)
+      .first<{ username: string }>();
+    return result?.username ?? null;
+  }
+
+  // ---------- 我的追番（卡 3） ----------
+  private rowToFollow(row: any): BangumiFollow {
+    return {
+      bangumi_id: row.bangumi_id,
+      title: row.title,
+      cover: row.cover || '',
+      watched_episodes: row.watched_episodes,
+      source_episodes: row.source_episodes,
+      source_key: row.source_key || '',
+      source_id: row.source_id || '',
+      has_update: row.source_episodes > row.watched_episodes,
+      updated_at: row.updated_at,
+    };
+  }
+
+  async getAllFollows(userName: string): Promise<BangumiFollow[]> {
+    await this.ensureBatch2Tables();
+    const db = await this.getDatabase();
+    const result = await db
+      .prepare(
+        'SELECT * FROM bangumi_follows WHERE username = ? ORDER BY updated_at DESC'
+      )
+      .bind(userName)
+      .all<any>();
+    return result.results.map((row: any) => this.rowToFollow(row));
+  }
+
+  async getFollow(
+    userName: string,
+    bangumiId: number
+  ): Promise<BangumiFollow | null> {
+    await this.ensureBatch2Tables();
+    const db = await this.getDatabase();
+    const result = await db
+      .prepare(
+        'SELECT * FROM bangumi_follows WHERE username = ? AND bangumi_id = ?'
+      )
+      .bind(userName, bangumiId)
+      .first<any>();
+    return result ? this.rowToFollow(result) : null;
+  }
+
+  async upsertFollow(
+    userName: string,
+    follow: Omit<BangumiFollow, 'has_update'>
+  ): Promise<void> {
+    await this.ensureBatch2Tables();
+    const db = await this.getDatabase();
+    await db
+      .prepare(
+        `INSERT OR REPLACE INTO bangumi_follows
+         (username, bangumi_id, title, cover, watched_episodes, source_episodes, source_key, source_id, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        userName,
+        follow.bangumi_id,
+        follow.title,
+        follow.cover || '',
+        follow.watched_episodes,
+        follow.source_episodes,
+        follow.source_key || '',
+        follow.source_id || '',
+        follow.updated_at
+      )
+      .run();
+  }
+
+  async deleteFollow(userName: string, bangumiId: number): Promise<void> {
+    await this.ensureBatch2Tables();
+    const db = await this.getDatabase();
+    await db
+      .prepare(
+        'DELETE FROM bangumi_follows WHERE username = ? AND bangumi_id = ?'
+      )
+      .bind(userName, bangumiId)
+      .run();
+  }
+
+  /** 全用户追番清单（外部 cron 检测新集时用），带 username */
+  async getAllFollowsAllUsers(): Promise<
+    (BangumiFollow & { username: string })[]
+  > {
+    await this.ensureBatch2Tables();
+    const db = await this.getDatabase();
+    const result = await db
+      .prepare('SELECT * FROM bangumi_follows')
+      .all<any>();
+    return result.results.map((row: any) => ({
+      ...this.rowToFollow(row),
+      username: row.username,
+    }));
   }
 }

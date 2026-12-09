@@ -150,3 +150,91 @@ export interface SkipConfig {
   intro_time: number; // 片头时间（秒）
   outro_time: number; // 片尾时间（秒）
 }
+
+// ---------- 第 2 批新增类型 ----------
+
+// 新番日历条目（Bangumi calendar 归一化后，卡 3）
+export interface BangumiItem {
+  id: number;
+  name: string;
+  name_cn: string;
+  /** 放送开始日期 YYYY-MM-DD */
+  air_date: string;
+  /** 放送星期 1-7（1=周一） */
+  air_weekday: number;
+  rating: number;
+  rating_total: number;
+  rank: number;
+  cover: string;
+  summary: string;
+}
+
+// 我的追番（卡 3，D1 表 bangumi_follows 一行）
+export interface BangumiFollow {
+  bangumi_id: number;
+  title: string;
+  cover: string;
+  /** 用户已确认看过的集数 */
+  watched_episodes: number;
+  /** 源侧最新总集数（检测时回写） */
+  source_episodes: number;
+  /** 命中的 CMS 源 key（空 = 尚未在站内源匹配到） */
+  source_key: string;
+  /** 命中的 CMS 条目 id */
+  source_id: string;
+  /** 是否有新集：source_episodes > watched_episodes */
+  has_update: boolean;
+  /** 最近一次检测时间（epoch ms） */
+  updated_at: number;
+}
+
+// TVBox 订阅输出（卡 18）
+export interface TvBoxSiteEntry {
+  key: string;
+  name: string;
+  /** 1 = JSON 接口（MacCMS provide/vod JSON 模式） */
+  type: 1;
+  api: string;
+  searchable: 1;
+  quickSearch: 1;
+  filterable: 1;
+}
+
+export interface TvBoxLiveEntry {
+  name: string;
+  type: 0;
+  url: string;
+  epg?: string;
+}
+
+export interface TvBoxConfig {
+  sites: TvBoxSiteEntry[];
+  lives: TvBoxLiveEntry[];
+  parses: never[];
+  flags: string[];
+  ads: string[];
+}
+
+// 外部平台视频条目（卡 2，YouTube / Bilibili 归一化）
+export interface PlatformVideoItem {
+  platform: 'youtube' | 'bilibili';
+  /** 平台侧视频 id（YouTube videoId / Bilibili bvid） */
+  id: string;
+  title: string;
+  cover: string;
+  author: string;
+  /** 时长（秒），未知为 0 */
+  duration: number;
+  /** 播放量，未知为 0 */
+  play_count: number;
+  /** 发布时间（epoch ms），未知为 0 */
+  published_at: number;
+  /** 内嵌播放器地址（官方 embed） */
+  embed_url: string;
+}
+
+// AI 推荐条目（卡 7）：在 SearchResult 上附加推荐理由
+export interface AiRecommendItem extends SearchResult {
+  /** 推荐理由（AI 生成或规则生成），可空 */
+  reason?: string;
+}
