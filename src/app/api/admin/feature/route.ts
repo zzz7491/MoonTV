@@ -57,6 +57,10 @@ export async function POST(request: NextRequest) {
       'EnableShortDrama',
       'EnableDoubanComments',
       'EnableExternalPlayer',
+      'EnableDownloads',
+      'EnableAcgSearch',
+      'EnableAnime4K',
+      'EnableWebTV',
     ] as const;
     let touched = false;
     for (const key of keys) {

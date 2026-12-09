@@ -19,6 +19,10 @@ export async function GET(request: NextRequest) {
       shortDrama: features.shortDrama,
       doubanComments: features.doubanComments,
       externalPlayer: features.externalPlayer,
+      downloads: features.downloads,
+      acgSearch: features.acgSearch,
+      anime4k: features.anime4k,
+      webtv: features.webtv,
     },
   };
   return NextResponse.json(result);

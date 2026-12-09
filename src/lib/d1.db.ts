@@ -1,6 +1,7 @@
 /* eslint-disable no-console, @typescript-eslint/no-explicit-any, @typescript-eslint/no-non-null-assertion */
 
 import { AdminConfig } from './admin.types';
+import type { DownloadTaskRecord } from './download.types';
 import {
   AdminConfigHistoryEntry,
   LiveChannelHealthRecord,
@@ -636,6 +637,122 @@ export class D1Storage implements IStorage {
       })();
     }
     return this.infraTablesReady;
+  }
+
+  // ---------- 下载任务镜像（第 3 批 卡 5/11）：懒建表，幂等 ----------
+  // 主状态在 Mac 伴随服务，D1 只存镜像（PLAN 共享架构 4）。表名
+  // download_tasks 与第 2 批 user_media_sources / follows 不冲突；
+  // 懒建表 IF NOT EXISTS，无迁移编号占用。
+  private downloadTablesReady: Promise<void> | null = null;
+
+  private async ensureDownloadTables(): Promise<void> {
+    if (!this.downloadTablesReady) {
+      this.downloadTablesReady = (async () => {
+        const db = await this.getDatabase();
+        await db
+          .prepare(
+            `CREATE TABLE IF NOT EXISTS download_tasks (
+              id TEXT PRIMARY KEY,
+              username TEXT NOT NULL,
+              kind TEXT NOT NULL,
+              url TEXT NOT NULL,
+              title TEXT NOT NULL DEFAULT '',
+              status TEXT NOT NULL,
+              progress_bytes INTEGER NOT NULL DEFAULT 0,
+              out_path TEXT,
+              error TEXT,
+              created_at INTEGER NOT NULL DEFAULT 0,
+              updated_at INTEGER NOT NULL DEFAULT 0
+            )`
+          )
+          .run();
+        await db
+          .prepare(
+            'CREATE INDEX IF NOT EXISTS idx_download_tasks_user ON download_tasks(username, created_at DESC)'
+          )
+          .run();
+      })();
+    }
+    return this.downloadTablesReady;
+  }
+
+  async upsertDownloadTask(record: DownloadTaskRecord): Promise<void> {
+    await this.ensureDownloadTables();
+    const db = await this.getDatabase();
+    await db
+      .prepare(
+        `INSERT INTO download_tasks (id, username, kind, url, title, status, progress_bytes, out_path, error, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET status=excluded.status, progress_bytes=excluded.progress_bytes,
+           out_path=excluded.out_path, error=excluded.error, updated_at=excluded.updated_at`
+      )
+      .bind(
+        record.id,
+        record.username,
+        record.kind,
+        record.url,
+        record.title,
+        record.status,
+        record.progressBytes,
+        record.outPath,
+        record.error,
+        record.createdAt,
+        record.updatedAt
+      )
+      .run();
+  }
+
+  async listDownloadTasks(
+    username: string,
+    limit = 100
+  ): Promise<DownloadTaskRecord[]> {
+    await this.ensureDownloadTables();
+    const db = await this.getDatabase();
+    const result = await db
+      .prepare(
+        'SELECT * FROM download_tasks WHERE username = ? ORDER BY created_at DESC LIMIT ?'
+      )
+      .bind(username, limit)
+      .all<any>();
+    return result.results.map((row: any) => ({
+      id: row.id,
+      username: row.username,
+      kind: row.kind,
+      url: row.url,
+      title: row.title,
+      status: row.status,
+      progressBytes: row.progress_bytes || 0,
+      outPath: row.out_path ?? null,
+      error: row.error ?? null,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    }));
+  }
+
+  async getDownloadTask(
+    username: string,
+    id: string
+  ): Promise<DownloadTaskRecord | null> {
+    await this.ensureDownloadTables();
+    const db = await this.getDatabase();
+    const row = await db
+      .prepare('SELECT * FROM download_tasks WHERE username = ? AND id = ?')
+      .bind(username, id)
+      .first<any>();
+    if (!row) return null;
+    return {
+      id: row.id,
+      username: row.username,
+      kind: row.kind,
+      url: row.url,
+      title: row.title,
+      status: row.status,
+      progressBytes: row.progress_bytes || 0,
+      outPath: row.out_path ?? null,
+      error: row.error ?? null,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
   }
 
   // ---------- 管理员配置历史（订阅覆盖前备份 / 一键回滚） ----------

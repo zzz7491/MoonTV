@@ -6,6 +6,11 @@ export interface FeatureFlagsState {
   shortDrama: boolean;
   doubanComments: boolean;
   externalPlayer: boolean;
+  downloads: boolean;
+  acgSearch: boolean;
+  /** Anime4K 超分默认关（与服务端同口径，拿到真实开关前也不渲染） */
+  anime4k: boolean;
+  webtv: boolean;
   /** 是否已从 /api/server-config 拿到真实开关（拿到前按默认全开渲染） */
   loaded: boolean;
 }
@@ -14,6 +19,10 @@ const DEFAULT_FLAGS: FeatureFlagsState = {
   shortDrama: true,
   doubanComments: true,
   externalPlayer: true,
+  downloads: true,
+  acgSearch: true,
+  anime4k: false,
+  webtv: true,
   loaded: false,
 };
 
@@ -30,6 +39,10 @@ function fetchFeatureFlags(): Promise<FeatureFlagsState> {
           shortDrama: features.shortDrama !== false,
           doubanComments: features.doubanComments !== false,
           externalPlayer: features.externalPlayer !== false,
+          downloads: features.downloads !== false,
+          acgSearch: features.acgSearch !== false,
+          anime4k: features.anime4k === true,
+          webtv: features.webtv !== false,
           loaded: true,
         } as FeatureFlagsState;
       })

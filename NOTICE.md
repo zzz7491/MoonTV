@@ -39,6 +39,29 @@ CC BY-NC-SA 4.0 授权的代码，按协议要求在此署名；相关改编部�
 仅参考功能与实现思路（如外部播放器的播放器清单），全部按方法重写，
 未复制其代码（其 LICENSE 为 NOASSERTION，未作直抄依据）。
 
+## 第 3 批（2026-12-09）
+
+- **ACG 种子搜索**（`src/lib/acg.ts`、`src/app/api/acg/route.ts`、
+  `src/app/acg/page.tsx`）：站点划分与字段口径借鉴 LunaTV Enhanced
+  （SzeMeng76/LunaTV，CC BY-NC-SA 4.0）的 `src/app/api/acg/*`，
+  RSS 解析器为本站自研实现。只接公开 RSS/API，未引入其 spiderJar
+  等任何远程可执行代码机制。
+- **M3U8 浏览器档下载**（`src/lib/m3u8-download.client.ts`）：档位
+  划分与流程（并发分片、失败重试、当页下载）借鉴 LunaTV Enhanced
+  （CC BY-NC-SA 4.0）的 `docs/features/DOWNLOAD_FEATURES.md`，
+  解析/解密/转封装为本站自研实现（转封装用 mux.js，MIT）。
+- **Anime4K 超分**（`src/lib/anime4k.client.ts`、
+  `src/components/play/Anime4KToggle.tsx`）：按 MoonTVPlus 的
+  anime4k-webgpu 方案思路（只看方法，未复制其代码）自研挂载层；
+  渲染管线使用 npm 包 anime4k-webgpu（MIT，Anime4K-WebGPU 项目，
+  基于 bloc97/Anime4K 算法）。
+- **WebTV**（`src/lib/webtv.ts`）：清单形态参考 MoonTVPlus 的
+  web-live 思路（只看方法），频道清单为本站自行普查维护，各台
+  HLS 为电视台官网公开直播流。
+- **下载管线**（`src/lib/companion.ts`、`src/lib/downloads.ts`）：
+  对接本站自研的 Mac 伴随服务 moontv-companion（契约 v1），
+  磁力/离线下载的产品形态参考 MoonTVPlus 的方法，未复制其代码。
+
 ## 配置订阅与测活（基建组，2026-12）
 
 - **配置订阅机制**（`src/lib/subscription.ts`、`src/lib/base58.ts`、

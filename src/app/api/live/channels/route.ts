@@ -1,8 +1,10 @@
 import { NextResponse } from 'next/server';
 
 import { sharedCacheHeaders } from '@/lib/cache-headers';
+import { getFeatureFlags } from '@/lib/config';
 import { epgCandidateKeys, getEpg, getEpgNowNext } from '@/lib/epg';
 import { getLiveChannels } from '@/lib/live';
+import { getWebTVGroup } from '@/lib/webtv';
 
 export const runtime = 'edge';
 
@@ -52,6 +54,19 @@ export async function GET(request: Request) {
       }
     } catch (e) {
       console.error('EPG 合并失败（不影响频道清单）:', e);
+    }
+
+    // 卡 19 WebTV：电视台官网公开 HLS 直链并成一个分组（开关控制）。
+    // 纯静态清单、无拉取成本；失败同样不拖垮主清单。
+    try {
+      const features = await getFeatureFlags();
+      if (features.webtv) {
+        const webtv = getWebTVGroup();
+        result.groups = [...result.groups, webtv];
+        result.total += webtv.channels.length;
+      }
+    } catch (e) {
+      console.error('WebTV 分组合并失败（不影响频道清单）:', e);
     }
 
     return NextResponse.json(result, {

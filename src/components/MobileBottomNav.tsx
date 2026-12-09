@@ -2,7 +2,7 @@
 
 'use client';
 
-import { Clapperboard, Clover, Film, Home, Radio, Search, Star, Tv } from 'lucide-react';
+import { Clapperboard, Clover, Download, Film, Home, Magnet, Radio, Search, Star, Tv } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
@@ -28,6 +28,8 @@ const MobileBottomNav = ({ activePath }: MobileBottomNavProps) => {
     { icon: Search, label: '搜索', href: '/search' },
     { icon: Radio, label: '直播', href: '/live' },
     { icon: Clapperboard, label: '短剧', href: '/shortdrama' },
+    { icon: Magnet, label: 'ACG', href: '/acg' },
+    { icon: Download, label: '下载', href: '/downloads' },
     {
       icon: Film,
       label: '电影',
@@ -86,7 +88,10 @@ const MobileBottomNav = ({ activePath }: MobileBottomNavProps) => {
       <ul className='flex items-center overflow-x-auto scrollbar-hide'>
         {navItems
           .filter(
-            (item) => item.href !== '/shortdrama' || features.shortDrama
+            (item) =>
+              (item.href !== '/shortdrama' || features.shortDrama) &&
+              (item.href !== '/acg' || features.acgSearch) &&
+              (item.href !== '/downloads' || features.downloads)
           )
           .map((item) => {
           const active = isActive(item.href);

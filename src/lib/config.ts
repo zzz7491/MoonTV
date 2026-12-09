@@ -590,6 +590,14 @@ export interface FeatureFlags {
   shortDrama: boolean;
   doubanComments: boolean;
   externalPlayer: boolean;
+  /** 第 3 批：下载中心（M3U8 双档 + 磁力离线呈现，卡 5/11） */
+  downloads: boolean;
+  /** 第 3 批：ACG 种子搜索（卡 17） */
+  acgSearch: boolean;
+  /** 第 3 批：Anime4K 超分（卡 9），默认关、显式开启才生效 */
+  anime4k: boolean;
+  /** 第 3 批：WebTV 网页电视分组（卡 19） */
+  webtv: boolean;
 }
 
 /**
@@ -603,6 +611,11 @@ export async function getFeatureFlags(): Promise<FeatureFlags> {
     shortDrama: feature?.EnableShortDrama !== false,
     doubanComments: feature?.EnableDoubanComments !== false,
     externalPlayer: feature?.EnableExternalPlayer !== false,
+    downloads: feature?.EnableDownloads !== false,
+    acgSearch: feature?.EnableAcgSearch !== false,
+    // 超分默认关：只有站长显式置 true 才下发开启（iPad 性能未实测，PLAN 定版）
+    anime4k: feature?.EnableAnime4K === true,
+    webtv: feature?.EnableWebTV !== false,
   };
 }
 

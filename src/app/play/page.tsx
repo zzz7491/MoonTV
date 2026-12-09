@@ -26,7 +26,9 @@ import { getVideoResolutionFromM3u8, processImageUrl } from '@/lib/utils';
 
 import EpisodeSelector from '@/components/EpisodeSelector';
 import PageLayout from '@/components/PageLayout';
+import Anime4KToggle from '@/components/play/Anime4KToggle';
 import CommentSection from '@/components/play/CommentSection';
+import DownloadMenu from '@/components/play/DownloadMenu';
 import ExternalPlayerMenu from '@/components/play/ExternalPlayerMenu';
 import TmdbEnhance from '@/components/TmdbEnhance';
 
@@ -1476,6 +1478,34 @@ function PlayPageClient() {
               {features.externalPlayer && videoUrl && (
                 <div className='mb-4 flex-shrink-0'>
                   <ExternalPlayerMenu videoUrl={videoUrl} />
+                </div>
+              )}
+              {/* 下载（第 3 批 卡 5）：浏览器档当页下载 / Mac 档伴随服务执行 */}
+              {features.downloads && videoUrl && (
+                <div className='mb-4 flex-shrink-0'>
+                  <DownloadMenu
+                    videoUrl={videoUrl}
+                    videoTitle={`${videoTitle}${
+                      totalEpisodes > 1
+                        ? ` 第${currentEpisodeIndex + 1}集`
+                        : ''
+                    }`}
+                  />
+                </div>
+              )}
+              {/* Anime4K 超分（第 3 批 卡 9）：默认关，开关下发开启才渲染 */}
+              {features.anime4k && videoUrl && (
+                <div className='mb-4 flex-shrink-0'>
+                  <Anime4KToggle
+                    videoUrl={videoUrl}
+                    getVideo={() =>
+                      (artPlayerRef.current?.video as
+                        | HTMLVideoElement
+                        | undefined) ??
+                      artRef.current?.querySelector('video') ??
+                      null
+                    }
+                  />
                 </div>
               )}
               {/* 剧情简介 */}

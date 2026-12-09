@@ -31,6 +31,12 @@ export interface AdminConfig {
     EnableShortDrama: boolean;
     EnableDoubanComments: boolean;
     EnableExternalPlayer: boolean;
+    /** 第 3 批（可选，缺省口径见 config.ts getFeatureFlags） */
+    EnableDownloads?: boolean;
+    EnableAcgSearch?: boolean;
+    /** Anime4K 超分默认关，显式置 true 才开（PLAN 卡 9 定版） */
+    EnableAnime4K?: boolean;
+    EnableWebTV?: boolean;
   };
   CustomCategories: {
     name?: string;
