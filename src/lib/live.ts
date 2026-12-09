@@ -156,26 +156,107 @@ interface LiveCacheEntry {
 let liveCache: LiveCacheEntry | null = null;
 let liveInflight: Promise<LiveChannelsResult> | null = null;
 
+/**
+ * 不可播条目过滤（2026-12-09 电影频道全灭排查结论，报告见
+ * ~/workspace/moontv-live/MOVIE-CHANNELS-REPORT.md）：
+ * live.metshop.top 是虎牙/YY 轮播流的聚合跳转域名，实测其全部条目都
+ * 302 跳到 *.flv.huya.com 的 FLV 直播流（源是活的、双点实测 200），
+ * 但本站播放器只有 hls.js、FLV 播不了，留在列表里用户点一个死一个
+ * （转圈→加载失败）。在播放器支持 FLV 之前，先把这类条目滤掉，
+ * 避免「满列表假频道」。若日后播放器接入 mpegts.js，删掉此过滤即可。
+ */
+const UNPLAYABLE_HOSTS = new Set(['live.metshop.top']);
+
+function isUnplayable(channel: LiveChannel): boolean {
+  try {
+    return UNPLAYABLE_HOSTS.has(new URL(channel.url).hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** 跨源分组名对齐：iptv-org 的英文组名并入对应的中文组 */
+const GROUP_ALIASES: Record<string, string> = {
+  Movies: '电影频道',
+};
+
+/** URL 是否长得像可直接播的 HLS 播放列表（同名频道多地址时择优用） */
+function looksLikeHls(url: string): boolean {
+  try {
+    return new URL(url).pathname.includes('.m3u8');
+  } catch {
+    return url.includes('.m3u8');
+  }
+}
+
+/**
+ * 多源合并（2026-12-09 改版）：旧逻辑是「第一个成功的源整表采用、其余
+ * 源仅作整表备份」，结果 suxuang/iptv-org 里的好频道（如 CCTV-6 的可用
+ * 地址）永远露不出来。改为：所有源都拉、按组名归并、同名频道只留一条
+ * （优先 .m3u8 地址，其次先配置的源），单个源失败不影响其余源。
+ */
+export function mergeLiveGroups(
+  perSource: { source: LiveSource; groups: LiveGroup[] }[]
+): LiveGroup[] {
+  const groupOrder: string[] = [];
+  const groupMap = new Map<string, Map<string, LiveChannel>>();
+  for (const { groups } of perSource) {
+    for (const group of groups) {
+      const gname = GROUP_ALIASES[group.name] || group.name;
+      if (!groupMap.has(gname)) {
+        groupMap.set(gname, new Map());
+        groupOrder.push(gname);
+      }
+      const byName = groupMap.get(gname)!;
+      for (const channel of group.channels) {
+        if (isUnplayable(channel)) continue;
+        const key = channel.name.trim();
+        const kept = byName.get(key);
+        if (!kept) {
+          byName.set(key, { ...channel, group: gname });
+        } else if (!looksLikeHls(kept.url) && looksLikeHls(channel.url)) {
+          // 同名频道已有非 HLS 地址、新地址是 HLS：换成更可能播得出的
+          byName.set(key, { ...channel, group: gname });
+        }
+      }
+    }
+  }
+  return groupOrder
+    .map((name) => ({
+      name,
+      channels: Array.from(groupMap.get(name)!.values()),
+    }))
+    .filter((g) => g.channels.length > 0);
+}
+
 async function refreshLiveChannels(): Promise<LiveChannelsResult> {
   const sources = getLiveSources();
   const errors: string[] = [];
+  const perSource: { source: LiveSource; groups: LiveGroup[] }[] = [];
   for (const source of sources) {
     try {
       const groups = await fetchSubscription(source);
-      const result: LiveChannelsResult = {
-        sourceKey: source.key,
-        sourceName: source.name,
-        total: groups.reduce((n, g) => n + g.channels.length, 0),
-        groups,
-        fetchedAt: Date.now(),
-        stale: false,
-      };
-      liveCache = { result, expiresAt: Date.now() + LIVE_CACHE_TTL_MS };
-      return result;
+      perSource.push({ source, groups });
     } catch (e) {
       errors.push(`${source.key}: ${(e as Error).message}`);
       console.error(`直播源拉取失败（${source.name}）:`, e);
     }
+  }
+  if (perSource.length > 0) {
+    const groups = mergeLiveGroups(perSource);
+    const result: LiveChannelsResult = {
+      sourceKey: perSource.map((p) => p.source.key).join('+'),
+      sourceName:
+        perSource.length === 1
+          ? perSource[0].source.name
+          : `${perSource.length} 个直播源合并`,
+      total: groups.reduce((n, g) => n + g.channels.length, 0),
+      groups,
+      fetchedAt: Date.now(),
+      stale: false,
+    };
+    liveCache = { result, expiresAt: Date.now() + LIVE_CACHE_TTL_MS };
+    return result;
   }
   // 全部源失败：有旧缓存就返回旧缓存（stale-if-error），绝不返回空列表
   if (liveCache) {
