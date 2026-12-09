@@ -35,6 +35,14 @@
     "jinying": {
       "api": "https://jyzyapi.com/api.php/provide/vod",
       "name": "金鹰资源"
+    },
+    "guangsu": {
+      "api": "https://api.guangsuapi.com/api.php/provide/vod",
+      "name": "光速资源"
+    },
+    "haohua": {
+      "api": "https://hhzyapi.com/api.php/provide/vod",
+      "name": "豪华资源"
     }
   }
 }
