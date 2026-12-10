@@ -64,11 +64,8 @@ const nextConfig = {
   },
 };
 
-const withPWA = require('next-pwa')({
-  dest: 'public',
-  disable: process.env.NODE_ENV === 'development',
-  register: true,
-  skipWaiting: true,
-});
-
-module.exports = withPWA(nextConfig);
+// Service Worker 已整体拆除（2026-12-10）：next-pwa 默认规则对文档响应
+// 零状态码过滤，500/404 页会被写入缓存并在网络抖动时反复供出；自用站
+// 离线缓存无价值。public/sw.js 现为自毁清理版，负责清掉用户设备上的
+// 旧缓存并注销旧 SW，请勿恢复 withPWA 包裹。
+module.exports = nextConfig;

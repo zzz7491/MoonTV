@@ -135,6 +135,9 @@ function shouldSkipAuth(pathname: string): boolean {
     '/favicon.ico',
     '/robots.txt',
     '/manifest.json',
+    // 自毁版 Service Worker 必须免登录可取：浏览器对旧 SW 的更新检查
+    // 若被门禁 307 到登录页会静默失败，自毁版永远到不了用户设备
+    '/sw.js',
     '/icons/',
     '/logo.png',
     '/screenshot.png',
